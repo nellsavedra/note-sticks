@@ -13,13 +13,7 @@ brew install nellsavedra/tap/notesticks
 notesticks
 ```
 
-Homebrew downloads the source and builds it on your Mac; there are no prebuilt downloads. `notesticks` opens the app. `brew upgrade notesticks` updates it: quit the app before and open it again after.
-
-To have it in the Applications folder as well:
-
-```sh
-ln -s "$(brew --prefix)/opt/notesticks/NoteSticks.app" /Applications/
-```
+Homebrew downloads the source, builds it on your Mac in about a minute and puts `NoteSticks.app` in `/Applications`; there are no prebuilt downloads. `notesticks` opens the app. `brew upgrade notesticks` updates it: it closes the app, which saves first, and opens it again. If `/Applications` already has a copy that did not come from Homebrew, add `--force` to the first command to replace it.
 
 Or from a copy of this repository, without Homebrew:
 
