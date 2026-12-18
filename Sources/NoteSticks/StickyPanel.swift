@@ -30,8 +30,12 @@ final class StickyPanel: NSPanel {
         minSize = NSSize(width: 280, height: 170)
     }
 
+    /// A test run that must leave the keyboard alone: a click on the note
+    /// would otherwise take it, even with the note unseen.
+    var debugRefusesKey = false
+
     // A borderless window refuses the keyboard unless told otherwise.
-    override var canBecomeKey: Bool { true }
+    override var canBecomeKey: Bool { !debugRefusesKey }
     override var canBecomeMain: Bool { false }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {

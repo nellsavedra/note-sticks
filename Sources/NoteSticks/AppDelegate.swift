@@ -598,18 +598,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             Self.debugPasteboard.setString(argument, forType: .string)
         case "debug-clicklink":
-            // "<character index> [cmd] [shift]": a click on that character.
+            // "<character index> [cmd] [shift] [upper|lower] [double]": a click on
+            // that character, in the middle of its line or in one of its halves.
             let parts = argument.split(separator: " ")
-            guard let index = parts.first.flatMap({ Int($0) }), let point = controller.debugPoint(ofCharacter: index) else { return }
+            let lift: CGFloat = parts.contains("upper") ? 0.3 : parts.contains("lower") ? -0.3 : 0
+            guard let index = parts.first.flatMap({ Int($0) }),
+                  let point = controller.debugPoint(ofCharacter: index, lift: lift) else { return }
             var modifiers: NSEvent.ModifierFlags = []
             if parts.contains("cmd") { modifiers.insert(.command) }
             if parts.contains("shift") { modifiers.insert(.shift) }
-            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                if let event = NSEvent.mouseEvent(
-                    with: type, location: point, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
-                    windowNumber: controller.panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
-                    pressure: type == .leftMouseDown ? 1 : 0
-                ) { NSApp.postEvent(event, atStart: false) }
+            for count in 1...(parts.contains("double") ? 2 : 1) {
+                for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    if let event = NSEvent.mouseEvent(
+                        with: type, location: point, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
+                        windowNumber: controller.panel.windowNumber, context: nil, eventNumber: 0, clickCount: count,
+                        pressure: type == .leftMouseDown ? 1 : 0
+                    ) { NSApp.postEvent(event, atStart: false) }
+                }
             }
         case "debug-select":
             let parts = argument.split(separator: " ").compactMap { Int($0) }

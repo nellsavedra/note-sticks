@@ -5,10 +5,13 @@ import NoteSticksCore
 /// as a rule across the note.
 ///
 /// Only what is drawn changes: the note keeps its hyphens, and they are what is
-/// saved, searched and copied. They are drawn as typed while the cursor is on
-/// their line, so that they can be edited, and whenever `showsMarks` is on.
-/// The arrow keys pass over a rule and ⌫ from the line under it deletes it whole
-/// (see `PanelController`); a click on it puts the cursor in its hyphens.
+/// saved, searched and copied. They are drawn as typed while they are being
+/// typed, which is the only way the cursor gets on their line, and whenever
+/// `showsMarks` is on.
+/// To the cursor a rule is one thing: the keys and a click pass over it, a
+/// selection inside it takes it whole, and ⌫ from the line under it deletes it
+/// (see `PanelController`). At the first or the last line of a note the cursor
+/// can still stop in it, to have somewhere to write from.
 final class NoteLayoutManager: NSLayoutManager {
     /// Draw every line as typed.
     var showsMarks = false {
@@ -20,9 +23,29 @@ final class NoteLayoutManager: NSLayoutManager {
     /// The line the cursor is on is drawn as typed.
     private var selection = NSRange(location: 0, length: 0)
 
+    /// The characters that have just changed, until the cursor has settled after
+    /// them: typing may leave it in a line of hyphens, getting there may not.
+    private(set) var edited: NSRange?
+
     private var text: NSString { (textStorage?.string ?? "") as NSString }
 
+    override func processEditing(
+        for textStorage: NSTextStorage, edited editMask: NSTextStorageEditActions, range newCharRange: NSRange,
+        changeInLength delta: Int, invalidatedRange invalidatedCharRange: NSRange
+    ) {
+        // Before the text view hears of it: it moves the cursor from in there.
+        if editMask.contains(.editedCharacters) {
+            edited = newCharRange
+            // An edit that leaves the cursor where it was: what moves it later is not this edit.
+            DispatchQueue.main.async { [weak self] in self?.edited = nil }
+        }
+        super.processEditing(
+            for: textStorage, edited: editMask, range: newCharRange, changeInLength: delta, invalidatedRange: invalidatedCharRange
+        )
+    }
+
     func selectionChanged(to range: NSRange) {
+        edited = nil
         let before = selection
         selection = range
         let text = text
@@ -44,15 +67,48 @@ final class NoteLayoutManager: NSLayoutManager {
         return (line, end)
     }
 
+    /// Where the cursor goes instead of into a rule: the end of the nearest line
+    /// above it that is text.
+    /// - Returns: nil when there are only rules up to the start of the note.
+    func textEnd(above rule: NSRange) -> Int? {
+        let text = text
+        var start = rule.location
+        while start > 0 {
+            let line = text.paragraphRange(for: NSRange(location: start - 1, length: 0))
+            guard Markup.isRule(text.substring(with: line)) else {
+                var end = 0
+                text.getParagraphStart(nil, end: nil, contentsEnd: &end, for: line)
+                return end
+            }
+            start = line.location
+        }
+        return nil
+    }
+
+    /// The start of the nearest line under a rule that is text.
+    /// - Returns: nil when there are only rules down to the end of the note.
+    func textStart(below rule: NSRange) -> Int? {
+        let text = text
+        var line = rule
+        while true {
+            var contentsEnd = 0
+            text.getParagraphStart(nil, end: nil, contentsEnd: &contentsEnd, for: line)
+            // No line break: the last line of the note.
+            let next = NSMaxRange(line)
+            guard next > contentsEnd else { return nil }
+            line = text.paragraphRange(for: NSRange(location: next, length: 0))
+            if !Markup.isRule(text.substring(with: line)) { return next }
+        }
+    }
+
     /// - Parameter paragraph: a whole line of the text, with the line break that ends it.
     private func drawsRule(_ paragraph: NSRange, in text: NSString) -> Bool {
         guard !showsMarks, Markup.isRule(text.substring(with: paragraph)) else { return false }
         var end = 0
         text.getParagraphStart(nil, end: nil, contentsEnd: &end, for: paragraph)
-        // As typed only while the line is worked on: the cursor in it (right after
-        // the hyphens counts, the start of the next line does not), or a selection
-        // that stays inside it. Selecting across it, or everything, leaves the rule.
-        let inside = selection.location >= paragraph.location && NSMaxRange(selection) <= end
+        // As typed only with the cursor in the line (right after the hyphens
+        // counts, the start of the next line does not). Selected, it stays a rule.
+        let inside = selection.length == 0 && selection.location >= paragraph.location && selection.location <= end
         return !inside
     }
 

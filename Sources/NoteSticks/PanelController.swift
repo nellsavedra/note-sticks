@@ -77,6 +77,8 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate {
     private var unsaved: Set<String> = []
     private var saveTimer: Timer?
     private var loading = false
+    /// The arrow keys are moving the cursor over a rule, one step at a time.
+    private var stepping = false
     private var failureReported = false
 
     private static let frameName = "NoteSticksPanel"
@@ -605,6 +607,61 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate {
         layout?.selectionChanged(to: textView.selectedRange())
     }
 
+    /// A rule is one thing to the cursor: a click on it, a key that jumps to it
+    /// or text deleted next to it do not leave the cursor in its hyphens, which
+    /// would draw them again. The cursor goes to the text on that side, and a
+    /// selection inside the rule takes its whole line.
+    /// The cursor does stay in the hyphens while they are typed, and at the first
+    /// or last line of the note, where there is no other line to write from.
+    func textView(
+        _ textView: NSTextView, willChangeSelectionFromCharacterRange old: NSRange, toCharacterRange new: NSRange
+    ) -> NSRange {
+        guard textView === self.textView, !loading, !stepping, !textView.hasMarkedText(), let layout,
+              !layout.showsMarks else { return new }
+        if new.length > 0 {
+            // A selection takes the rules at its ends whole, not some of their hyphens.
+            var start = new.location, end = NSMaxRange(new)
+            if let first = layout.rule(at: start), start > first.line.location { start = first.line.location }
+            if let last = layout.rule(at: end), end > last.line.location, end < last.contentsEnd { end = last.contentsEnd }
+            // Nothing but a rule: with its line break, so that deleting it leaves no empty line.
+            if let only = layout.rule(at: start), only.line.location == start, end == only.contentsEnd { end = NSMaxRange(only.line) }
+            return NSRange(location: start, length: end - start)
+        }
+        guard let rule = layout.rule(at: new.location) else { return new }
+        let text = textView.string as NSString
+        let place: Int
+        if let edited = layout.edited {
+            let undoing = textView.undoManager.map { $0.isUndoing || $0.isRedoing } ?? false
+            // Typed: the cursor is after a hyphen that has just changed.
+            if !undoing, new.location > rule.line.location, edited.location <= new.location, new.location <= NSMaxRange(edited) {
+                return new
+            }
+            place = layout.textEnd(above: rule.line) ?? layout.textStart(below: rule.line) ?? new.location
+        } else {
+            // Already in these hyphens: it moves through them as usual.
+            if old.length == 0, old.location <= text.length, layout.rule(at: old.location)?.line == rule.line { return new }
+            if clickedLowerHalf(of: rule.line) ?? (new.location > old.location) {
+                place = layout.textStart(below: rule.line) ?? text.length
+            } else {
+                place = layout.textEnd(above: rule.line) ?? 0
+            }
+        }
+        return NSRange(location: place, length: 0)
+    }
+
+    /// Which half of a rule's line the click was on: the upper one sends the
+    /// cursor to the line above, the lower one to the line under.
+    /// - Returns: nil when the cursor is not moving because of a click on that line.
+    private func clickedLowerHalf(of rule: NSRange) -> Bool? {
+        guard let event = NSApp.currentEvent, event.window === panel,
+              [.leftMouseDown, .leftMouseUp, .leftMouseDragged].contains(event.type),
+              let layout = textView.layoutManager else { return nil }
+        let line = layout.lineFragmentRect(forGlyphAt: layout.glyphIndexForCharacter(at: rule.location), effectiveRange: nil)
+        let y = textView.convert(event.locationInWindow, from: nil).y - textView.textContainerOrigin.y
+        guard y >= line.minY, y <= line.maxY else { return nil }
+        return y >= line.midY
+    }
+
     func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
         let modifiers = NSApp.currentEvent?.modifierFlags.intersection(HotKeyCombo.allModifiers) ?? []
         links.clicked(link, at: charIndex, expanding: modifiers == [.command, .shift])
@@ -644,6 +701,9 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate {
     private func moveCursor(_ selector: Selector, _ way: Way) -> Bool {
         guard let layout, !textView.hasMarkedText() else { return false }
         let from = layout.rule(at: textView.selectedRange().location)?.line
+        // Each step is checked here, which keeps the column the cursor travels in.
+        stepping = true
+        defer { stepping = false }
         textView.perform(selector, with: nil)
         let text = textView.string as NSString
         // More than one rule can lie in the way; none of them is the one it started in.
@@ -685,11 +745,7 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate {
     private func deleteAroundRule(_ selector: Selector, backward: Bool) -> Bool {
         guard let layout, !textView.hasMarkedText() else { return false }
         let cursor = textView.selectedRange()
-        if cursor.length > 0 {
-            textView.perform(selector, with: nil)
-            leaveRule()
-            return true
-        }
+        guard cursor.length == 0 else { return false }
         let text = textView.string as NSString
         var start = 0, contentsEnd = 0
         text.getLineStart(&start, end: nil, contentsEnd: &contentsEnd, for: cursor)
@@ -713,22 +769,6 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate {
         }
         textView.breakUndoCoalescing()
         return true
-    }
-
-    /// Deleting the selected lines above a rule leaves the cursor at the start
-    /// of it: it goes to the nearest line that is text, the one above first.
-    private func leaveRule() {
-        let cursor = textView.selectedRange()
-        guard cursor.length == 0, let rule = layout?.rule(at: cursor.location), cursor.location == rule.line.location else { return }
-        if rule.line.location > 0, layout?.rule(at: rule.line.location - 1) == nil {
-            var end = 0
-            (textView.string as NSString).getLineStart(
-                nil, end: nil, contentsEnd: &end, for: NSRange(location: rule.line.location - 1, length: 0)
-            )
-            textView.setSelectedRange(NSRange(location: end, length: 0))
-        } else if NSMaxRange(rule.line) > rule.contentsEnd, layout?.rule(at: NSMaxRange(rule.line)) == nil {
-            textView.setSelectedRange(NSRange(location: NSMaxRange(rule.line), length: 0))
-        }
     }
 
     func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
@@ -1195,6 +1235,15 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate {
         case "wordbackspace": responder.doCommand(by: #selector(NSResponder.deleteWordBackward(_:)))
         case "linebackspace": responder.doCommand(by: #selector(NSResponder.deleteToBeginningOfLine(_:)))
         case "delete": responder.doCommand(by: #selector(NSResponder.deleteForward(_:)))
+        case "top": responder.doCommand(by: #selector(NSResponder.moveToBeginningOfDocument(_:)))
+        case "bottom": responder.doCommand(by: #selector(NSResponder.moveToEndOfDocument(_:)))
+        case "selectdown": responder.doCommand(by: #selector(NSResponder.moveDownAndModifySelection(_:)))
+        case "selectup": responder.doCommand(by: #selector(NSResponder.moveUpAndModifySelection(_:)))
+        case "selectleft": responder.doCommand(by: #selector(NSResponder.moveLeftAndModifySelection(_:)))
+        case "selectright": responder.doCommand(by: #selector(NSResponder.moveRightAndModifySelection(_:)))
+        case "selectall": responder.selectAll(nil)
+        case "deleteselection": responder.delete(nil)
+        case "redo": textView.undoManager?.redo()
         case "undo": textView.undoManager?.undo()
         case "autopaste": toggleAutoPaste()
         case "find": toggleFind()
@@ -1209,6 +1258,7 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate {
             // On screen as far as macOS is concerned, but not seen and without the keyboard.
             panel.alphaValue = 0
             panel.ignoresMouseEvents = true
+            panel.debugRefusesKey = true
             panel.orderFrontRegardless()
         case "asking":
             // As if macOS were asking about the microphone; again for its answer.
@@ -1242,12 +1292,13 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate {
     }
 
     /// Where on the window the character at `index` is drawn.
-    func debugPoint(ofCharacter index: Int) -> NSPoint? {
+    /// - Parameter lift: how far above the middle of its line, in line heights.
+    func debugPoint(ofCharacter index: Int, lift: CGFloat = 0) -> NSPoint? {
         guard let layout = textView.layoutManager, let container = textView.textContainer else { return nil }
         let glyphs = layout.glyphRange(forCharacterRange: NSRange(location: index, length: 1), actualCharacterRange: nil)
         let rect = layout.boundingRect(forGlyphRange: glyphs, in: container)
         let origin = textView.textContainerOrigin
-        return textView.convert(NSPoint(x: rect.midX + origin.x, y: rect.midY + origin.y), to: nil)
+        return textView.convert(NSPoint(x: rect.midX + origin.x, y: rect.midY + origin.y - lift * rect.height), to: nil)
     }
 
     func debugToggleFindCase() {
