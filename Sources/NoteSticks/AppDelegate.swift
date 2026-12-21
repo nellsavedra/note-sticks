@@ -510,10 +510,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: - Test hooks (only with NOTESTICKS_DEBUG=1)
 
+    private var debugPresses: [String] = []
+    private var debugPressMonitor: Any?
+
+    /// Types a character in an event of its own, as a key press arrives, but
+    /// without the keyboard: undo closes its steps when an event ends.
+    private func debugPress(_ character: String) {
+        if debugPressMonitor == nil {
+            debugPressMonitor = NSEvent.addLocalMonitorForEvents(matching: .applicationDefined) { [weak self] event in
+                guard let self, !self.debugPresses.isEmpty else { return event }
+                self.controller.debugPress(self.debugPresses.removeFirst())
+                return nil
+            }
+        }
+        debugPresses.append(character)
+        let event = NSEvent.otherEvent(
+            with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: 0, context: nil, subtype: 0, data1: 0, data2: 0
+        )
+        if let event { NSApp.postEvent(event, atStart: false) }
+    }
+
     private func handleDebug(_ command: String, _ argument: String) {
         switch command {
         case "debug-type":
             controller.debugType(argument)
+        case "debug-press":
+            for character in argument { debugPress(String(character)) }
         case "debug-key":
             // Someone using the Mac during a test run takes the keyboard away; take it back.
             if controller.panel.isVisible, !controller.panel.isKeyWindow {

@@ -69,7 +69,7 @@ enum DebugKeys {
         "z": (kVK_ANSI_Z, "z"), "r": (kVK_ANSI_R, "r"), "y": (kVK_ANSI_Y, "y"),
         "[": (kVK_ANSI_LeftBracket, "["), "]": (kVK_ANSI_RightBracket, "]"),
         // Where a Spanish keyboard has them.
-        "+": (kVK_ANSI_RightBracket, "+"), "-": (kVK_ANSI_Slash, "-"),
+        "+": (kVK_ANSI_RightBracket, "+"), "-": (kVK_ANSI_Slash, "-"), ">": (kVK_ISO_Section, ">"),
         "0": (kVK_ANSI_0, "0"), "1": (kVK_ANSI_1, "1"), "p": (kVK_ANSI_P, "p"), "g": (kVK_ANSI_G, "g"),
         "l": (kVK_ANSI_L, "l"), "m": (kVK_ANSI_M, "m"), "2": (kVK_ANSI_2, "2"), "3": (kVK_ANSI_3, "3"),
         "space": (kVK_Space, " "),

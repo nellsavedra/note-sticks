@@ -65,6 +65,16 @@ A link is drawn in full while the cursor is in it, after a ⇧⌘-click on it (a
 
 A line of three or more hyphens, `---`, is drawn as a line across the note as soon as you press Return or the space bar after them. The note keeps the hyphens: they are what is saved, searched and copied, and they show while you type them and while find and replace is open. To the cursor the line is one thing: the arrow keys pass over it, a click on it puts the cursor in the text above or under it, a double click selects it whole, and ⌫ from the start of the line under it deletes it. Only when it is the first or the last line of a note can the cursor stop in it, which shows its hyphens: that is where you press Return to write before or after it.
 
+## Symbols
+
+Some pairs of characters become a symbol as you type the last one:
+
+| You type | `->` | `<-` | `<->` | `=>` | `<=>` | `!=` | `<=` | `>=` | `+-` | `~=` |
+|---|---|---|---|---|---|---|---|---|---|---|
+| You get | → | ← | ↔ | ⇒ | ⇔ | ≠ | ≤ | ≥ | ± | ≈ |
+
+The symbol is what the note keeps: it is saved, searched and copied. ⌘Z right after one gives back the characters you typed, and you go on typing after them. Only what you type is changed: text that is pasted, added by AutoPaste or written from the command line stays as it is, and so does a run of the same character in front, as in `-->` or `>>=`. To write commands or code as typed, switch it off in Settings → General.
+
 ## AutoPaste
 
 Type `paste` on a line and press Return. From then on, every piece of text you copy in any app is added to the end of that note, one per line, without switching back to it. `paste(, )` puts what is in the brackets between the pieces instead of a new line.

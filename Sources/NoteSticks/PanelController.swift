@@ -254,6 +254,7 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate {
     private func configureTextView() {
         textView.delegate = self
         textView.onCancel = { [weak self] in self?.hide() }
+        textView.onTyped = { [weak self] typed in self?.convertSymbol(completedBy: typed) }
         textView.isRichText = false
         textView.importsGraphics = false
         textView.allowsUndo = true
@@ -266,6 +267,7 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate {
         textView.typingAttributes = Theme.textAttributes
         textView.textContainerInset = Theme.textInset
         // A note holds commands, prices and file names: leave what was typed alone.
+        // The one exception is ours and can be switched off: `convertSymbol`.
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
         textView.isAutomaticTextReplacementEnabled = false
@@ -616,8 +618,14 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate {
     func textView(
         _ textView: NSTextView, willChangeSelectionFromCharacterRange old: NSRange, toCharacterRange new: NSRange
     ) -> NSRange {
-        guard textView === self.textView, !loading, !stepping, !textView.hasMarkedText(), let layout,
-              !layout.showsMarks else { return new }
+        guard textView === self.textView, !loading else { return new }
+        // Undo gives back the characters of a symbol selected, and the next key
+        // would replace them. The cursor goes after them, to go on typing.
+        if new.length > 0, textView.undoManager?.isUndoing == true, NSMaxRange(new) <= (textView.string as NSString).length,
+           Symbols.isTyped((textView.string as NSString).substring(with: new)) {
+            return NSRange(location: NSMaxRange(new), length: 0)
+        }
+        guard !stepping, !textView.hasMarkedText(), let layout, !layout.showsMarks else { return new }
         if new.length > 0 {
             // A selection takes the rules at its ends whole, not some of their hyphens.
             var start = new.location, end = NSMaxRange(new)
@@ -683,6 +691,43 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate {
         guard range.location == contentsEnd, Markup.isRule(line) else { return true }
         textView.insertNewline(nil)
         return false
+    }
+
+    // MARK: - Symbols
+
+    /// `->` becomes `→` as its last character is typed. The replacement is an
+    /// undo step of its own: ⌘Z right after it gives back what was typed.
+    private func convertSymbol(completedBy typed: String) {
+        guard Prefs.convertsSymbols, pendingSymbol(typed) != nil, let undo = textView.undoManager else { return }
+        // Level 0: the character joined the typing before it, in an undo step
+        // that is closed, and the replacement gets a step to itself.
+        if undo.groupingLevel == 0 {
+            replaceSymbol(typed)
+        } else {
+            // The character opened this key press's undo step, which would take
+            // the replacement in: ⌘Z would remove both. Once the step is closed.
+            DispatchQueue.main.async { [weak self] in
+                self?.asOneUndoStep { self?.replaceSymbol(typed) }
+            }
+        }
+    }
+
+    private func pendingSymbol(_ typed: String) -> (range: NSRange, symbol: String)? {
+        guard !loading, !textView.hasMarkedText() else { return nil }
+        let cursor = textView.selectedRange()
+        guard cursor.length == 0 else { return nil }
+        return Symbols.completed(by: typed, in: textView.string, at: cursor.location)
+    }
+
+    private func replaceSymbol(_ typed: String) {
+        // Looked up again: by now another key may have been pressed.
+        guard let found = pendingSymbol(typed) else { return }
+        textView.breakUndoCoalescing()
+        if textView.shouldChangeText(in: found.range, replacementString: found.symbol) {
+            textView.textStorage?.replaceCharacters(in: found.range, with: found.symbol)
+            textView.didChangeText()
+        }
+        textView.breakUndoCoalescing()
     }
 
     private enum Way { case up, down, back, forward }
@@ -1209,6 +1254,16 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate {
     func debugType(_ text: String) {
         let target = panel.firstResponder as? NSTextView ?? textView
         target.insertText(text, replacementRange: target.selectedRange())
+    }
+
+    /// A key press as the note's text gets it from the keyboard.
+    func debugPress(_ character: String) {
+        let event = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: panel.windowNumber, context: nil, characters: character, charactersIgnoringModifiers: character,
+            isARepeat: false, keyCode: 0
+        )
+        if let event { textView.keyDown(with: event) }
     }
 
     func debugSelect(_ range: NSRange) {

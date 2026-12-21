@@ -214,6 +214,14 @@ final class HoverButton: NSButton {
 
 final class NoteTextView: NSTextView {
     var onCancel: (() -> Void)?
+    /// What a key press has just put in the note. Not what is pasted, or
+    /// brought back by undo.
+    var onTyped: ((String) -> Void)?
+
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        super.insertText(string, replacementRange: replacementRange)
+        onTyped?((string as? String) ?? (string as? NSAttributedString)?.string ?? "")
+    }
 
     /// Esc would otherwise open the word-completion list.
     override func cancelOperation(_ sender: Any?) {

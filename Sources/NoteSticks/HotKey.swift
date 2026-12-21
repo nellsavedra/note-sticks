@@ -146,6 +146,12 @@ extension Prefs {
         set { store.set(newValue, forKey: "showsFullLinks") }
     }
 
+    /// Turn `->` into `→`, and the like, as they are typed. On until switched off.
+    static var convertsSymbols: Bool {
+        get { store.object(forKey: "convertsSymbols") as? Bool ?? true }
+        set { store.set(newValue, forKey: "convertsSymbols") }
+    }
+
     /// Folder for the second copy of the backups, on another disk or a server.
     static var mirrorFolder: String? {
         get { store.string(forKey: "mirrorFolder") }

@@ -161,6 +161,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let status = NSTextField(wrappingLabelWithString: "")
     private let login = KeyButton(checkboxWithTitle: "Open NoteSticks at login", target: nil, action: nil)
     private let hideOnBlur = KeyButton(checkboxWithTitle: "Hide the note when it loses focus", target: nil, action: nil)
+    private let symbols = KeyButton(checkboxWithTitle: "Turn -> into → as you type", target: nil, action: nil)
     private let mirrorPath = NSTextField(wrappingLabelWithString: "")
     private let mirrorState = NSTextField(wrappingLabelWithString: "")
     private let removeMirror = KeyButton(title: "Remove", target: nil, action: nil)
@@ -227,6 +228,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         let hideHint = secondary("Off: the note stays on top of every app until you hide it, and shows a pin. ⌘P on the note switches this.")
         NotificationCenter.default.addObserver(self, selector: #selector(focusOptionChanged), name: .focusOptionChanged, object: nil)
 
+        symbols.target = self
+        symbols.action = #selector(toggleSymbols)
+        symbols.state = Prefs.convertsSymbols ? .on : .off
+        let others = Symbols.table.dropFirst().map { "\($0.typed) \($0.symbol)" }.joined(separator: "   ")
+        let symbolsHint = secondary("Also:   \(others)\n⌘Z right after one gives back what you typed. Pasted text is left as it is.")
+
         let dataTitle = NSTextField(labelWithString: "Your notes are stored in:")
         let path = secondary((dataDirectory.path as NSString).abbreviatingWithTildeInPath)
         path.isSelectable = true
@@ -277,8 +284,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
         let views: [Section: NSView] = [
             .general: section(
-                [shortcutRow, hint, status, separator(), login, hideOnBlur, hideHint],
-                gaps: [(shortcutRow, 4), (hideOnBlur, 2)]
+                [shortcutRow, hint, status, separator(), login, hideOnBlur, hideHint, symbols, symbolsHint],
+                gaps: [(shortcutRow, 4), (hideOnBlur, 2), (symbols, 2)]
             ),
             .voice: section(
                 [voiceTitle, keyRow, keyState, separator(), microphoneRow, separator(), voiceHint],
@@ -443,6 +450,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             "focus": debugFocus,
             "login": login.state == .on,
             "hideOnBlur": hideOnBlur.state == .on,
+            "symbols": symbols.state == .on,
             "open": window?.isVisible ?? false,
             "section": shown.rawValue,
             "title": window?.title ?? "",
@@ -498,6 +506,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     @objc private func toggleHideOnBlur() {
         Prefs.hidesOnFocusLoss = hideOnBlur.state == .on
+    }
+
+    @objc private func toggleSymbols() {
+        Prefs.convertsSymbols = symbols.state == .on
     }
 
     @objc private func revealData() {
