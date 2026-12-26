@@ -313,6 +313,19 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate {
         display(.none)
     }
 
+    /// Someone asks for the note: the shortcut, the menu bar icon, opening the
+    /// app or `show`. With the option on it comes up empty, unless it was on
+    /// screen already. What needs a certain note on screen calls `show`.
+    func callUp() {
+        // Leaving its note would end AutoPaste, which collects while the note is hidden.
+        if Prefs.opensOnEmptyNote, !panel.isVisible, !isAutoPasting {
+            findBar.close()
+            newNote()
+        }
+        show()
+    }
+
+    /// Shows the note it was hidden with.
     func show() {
         // The screen it was last on may be gone.
         if !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(panel.frame) }) {
@@ -331,7 +344,7 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate {
 
     /// Visible and holding the keyboard: hide. Otherwise: bring it to the keyboard.
     func toggle() {
-        if panel.isVisible && panel.isKeyWindow { hide() } else { show() }
+        if panel.isVisible && panel.isKeyWindow { hide() } else { callUp() }
     }
 
     private func focusEditor() {
@@ -431,6 +444,8 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate {
         flush()
         let shown = notes[safe: index]
         load(preferring: id ?? currentID)
+        // Taken to another note: an empty one is not left behind.
+        if let shown, shown.id != currentID { clearAwayIfBlank(shown) }
         if let shown, let now = notes[safe: index], now.id == shown.id, now.content == textView.string {
             // The note on screen is as it was: the cursor and undo stay where they are.
             refreshChrome()
@@ -442,11 +457,14 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate {
     /// Saves the note on screen and clears it away if nothing is written on it.
     private func leaveCurrent() {
         flush()
-        guard notes.count > 1, let note = notes[safe: index], note.isBlank else { return }
-        if (try? store.discardIfBlank(id: note.id)) == true {
-            notes.remove(at: index)
-            index = min(index, notes.count - 1)
-        }
+        if let note = notes[safe: index] { clearAwayIfBlank(note) }
+    }
+
+    private func clearAwayIfBlank(_ note: Note) {
+        guard notes.count > 1, note.isBlank, (try? store.discardIfBlank(id: note.id)) == true else { return }
+        let current = currentID
+        notes.removeAll { $0.id == note.id }
+        index = notes.firstIndex { $0.id == current } ?? min(index, notes.count - 1)
     }
 
     private func load(preferring id: String?) {

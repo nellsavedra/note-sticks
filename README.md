@@ -51,6 +51,8 @@ Nothing but moving and resizing the note needs the mouse. ⌘M opens the menu: t
 
 New notes go at the end, so the last note is the newest. Swiping past it starts a new one. A swipe goes the way your Mac scrolls: without "natural scrolling", fingers to the left bring the note on the left.
 
+The note comes back as you left it. With "Always open on an empty note", in Settings → General, it comes back empty every time it is called up: with the shortcut, from the menu bar icon, by opening the app or with `notesticks show`. ⌘← goes to the notes before it, and an empty note you leave without writing in it is cleared away. While AutoPaste is on, the note it adds to comes back instead.
+
 The note stays on top of every app, on every Space and over full-screen apps, until you hide it. A pin on the note shows that it does. ⌘P, a click on the pin or Settings make it hide as soon as it loses focus instead; the pin is then gone, and ⌘P brings both back.
 
 In find and replace, Return goes to the next match and ⇧Return to the previous one. Tab goes to the replace field under it, where Return replaces the current match and ⇧Return all of them. "Aa" off ignores capitals and accents; ⌥⌘C switches it.

@@ -74,7 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             break  // started with the Mac: stay out of the way until called
         default:
             // A quiet test run stays off screen and never takes the keyboard.
-            if !(debugging && ProcessInfo.processInfo.environment["NOTESTICKS_DEBUG_QUIET"] == "1") { controller.show() }
+            if !(debugging && ProcessInfo.processInfo.environment["NOTESTICKS_DEBUG_QUIET"] == "1") { controller.callUp() }
         }
         // No shortcut yet: the app is not usable the way it is meant to be until one is set.
         if Prefs.hotKey == nil && !launchedAtLogin && !debugging { openSettings() }
@@ -86,7 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Opening the app again from Finder or Spotlight while it runs.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        controller.show()
+        controller.callUp()
         return false
     }
 
@@ -223,7 +223,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func handle(_ command: String, _ argument: String) {
         switch command {
         case "toggle": controller.toggle()
-        case "show": controller.show()
+        case "show": controller.callUp()
         case "hide": controller.hide()
         case "new":
             controller.show()

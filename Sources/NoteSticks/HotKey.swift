@@ -127,6 +127,13 @@ extension Prefs {
         }
     }
 
+    /// Come up on an empty note every time the note is called, instead of on
+    /// the one it was hidden with. Off by default.
+    static var opensOnEmptyNote: Bool {
+        get { store.bool(forKey: "opensOnEmptyNote") }
+        set { store.set(newValue, forKey: "opensOnEmptyNote") }
+    }
+
     /// The microphone to record with; nil follows the system's.
     static var microphoneID: String? {
         get { store.string(forKey: "microphoneID") }
