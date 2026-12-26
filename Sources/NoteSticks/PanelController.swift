@@ -39,6 +39,7 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate {
     private let counter = NSTextField(labelWithString: "")
     private let unsavedBadge = NSTextField(labelWithString: "Not saved")
     private let search = SearchOverlay()
+    private let shortcuts = ShortcutsOverlay()
     private let findBar = FindBar()
     private let swipe = SwipeTracker()
     private let links = LinkStyler()
@@ -183,6 +184,8 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate {
             self?.open(noteID: id)
         }
         search.onClose = { [weak self] in self?.closeSearch() }
+        shortcuts.isHidden = true
+        shortcuts.onClose = { [weak self] in self?.closeShortcuts() }
 
         findBar.textView = textView
         findBar.onClose = { [weak self] match in
@@ -196,7 +199,7 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate {
 
         // The placeholder sits under the (transparent) editor so it never
         // takes a click meant for the text.
-        for view in [strip, recordingBand, banner, findBar, placeholder, scrollView, search] as [NSView] {
+        for view in [strip, recordingBand, banner, findBar, placeholder, scrollView, search, shortcuts] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(view)
         }
@@ -247,6 +250,11 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate {
             search.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             search.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             search.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+
+            shortcuts.topAnchor.constraint(equalTo: banner.bottomAnchor),
+            shortcuts.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            shortcuts.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            shortcuts.bottomAnchor.constraint(equalTo: root.bottomAnchor),
         ])
         refreshPin()
     }
@@ -333,10 +341,12 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate {
         }
         panel.orderFrontRegardless()
         panel.makeKey()
+        closeShortcuts()
         if isSearching { closeSearch() } else { focusEditor() }
     }
 
     func hide() {
+        closeShortcuts()
         if isSearching { search.isHidden = true }
         flush()
         panel.orderOut(nil)
@@ -362,7 +372,7 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate {
     // MARK: - Swiping
 
     private func handleScroll(_ event: NSEvent) -> Bool {
-        guard !isSearching else { return false }
+        guard !isSearching, shortcuts.isHidden else { return false }
         return swipe.handle(event)
     }
 
@@ -400,6 +410,7 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate {
     }
 
     func newNote() {
+        closeShortcuts()
         if isSearching { closeSearch() }
         // Already on an empty note: that is the new note.
         if let current = notes[safe: index], current.isBlank {
@@ -481,6 +492,7 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate {
 
     private func display(_ slide: Slide) {
         guard let note = notes[safe: index] else { return }
+        closeShortcuts()
         // AutoPaste belongs to the note it was started in.
         if let autoPaste, autoPaste.noteID != note.id { stopAutoPaste() }
         loading = true
@@ -595,6 +607,7 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate {
     // MARK: - Find and replace in this note
 
     func toggleFind() {
+        closeShortcuts()
         if findBar.isOpen && findBar.hasKeyboard {
             findBar.close()
             return
@@ -1052,6 +1065,7 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate {
     // MARK: - Search
 
     func toggleSearch() {
+        closeShortcuts()
         if isSearching {
             closeSearch()
             return
@@ -1063,6 +1077,19 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate {
 
     private func closeSearch() {
         search.isHidden = true
+        focusEditor()
+    }
+
+    // MARK: - List of shortcuts
+
+    func showShortcuts() {
+        if isSearching { closeSearch() }
+        shortcuts.present()
+    }
+
+    private func closeShortcuts() {
+        guard !shortcuts.isHidden else { return }
+        shortcuts.isHidden = true
         focusEditor()
     }
 
@@ -1184,7 +1211,9 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate {
         if modifiers.isEmpty, code == kVK_Escape {
             // Esc first cancels an accent or input-method composition in progress.
             if (panel.firstResponder as? NSTextView)?.hasMarkedText() == true { return false }
-            if isSearching {
+            if !shortcuts.isHidden {
+                closeShortcuts()
+            } else if isSearching {
                 closeSearch()
             } else if findBar.isOpen {
                 findBar.close()
@@ -1193,6 +1222,9 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate {
             }
             return true
         }
+
+        // A shortcut read on the list can be tried from there.
+        if !modifiers.isDisjoint(with: [.command, .control]) { closeShortcuts() }
 
         // Keys are read by what they print, wherever the keyboard layout puts them.
         let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
@@ -1381,6 +1413,7 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate {
             "key": panel.isKeyWindow,
             "editorFocused": panel.firstResponder === textView,
             "searching": isSearching,
+            "shortcuts": shortcuts.debugState(),
             "count": notes.count,
             "bumps": debugBumps,
             "menus": debugMenus,

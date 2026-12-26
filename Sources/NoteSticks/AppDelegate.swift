@@ -301,6 +301,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(submenu(historyMenu(), title: "History of This Note"))
         menu.addItem(submenu(trashMenu(), title: "Trash"))
         menu.addItem(.separator())
+        menu.addItem(item("Show Shortcuts", #selector(showShortcuts)))
         menu.addItem(item("Settings…", #selector(openSettings), key: ","))
         menu.addItem(item("Show Data Folder", #selector(revealData)))
         menu.addItem(item("Show Recordings", #selector(revealRecordings)))
@@ -323,12 +324,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return menu
         }
         menu.addItem(info("Go back to…"))
-        for revision in revisions.prefix(25) {
+        add(revisions.map { revision in
             let entry = item("\(Format.moment(revision.savedAt))  ·  \(Format.title(of: revision.content, limit: 30))", #selector(restoreRevision(_:)))
             entry.representedObject = revision.id
-            menu.addItem(entry)
-        }
+            return entry
+        }, to: menu)
         return menu
+    }
+
+    /// Adds all the entries, newest first. Past the first 25 they go in a
+    /// submenu at the end, so the menu stays short and none is out of reach.
+    private func add(_ entries: [NSMenuItem], to menu: NSMenu) {
+        let shown = 25
+        entries.prefix(shown).forEach(menu.addItem)
+        let older = entries.dropFirst(shown)
+        guard !older.isEmpty else { return }
+        let rest = NSMenu()
+        older.forEach(rest.addItem)
+        menu.addItem(submenu(rest, title: "Older (\(older.count))"))
     }
 
     private func trashMenu() -> NSMenu {
@@ -339,14 +352,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return menu
         }
         menu.addItem(info("Restore…"))
-        for note in trashed.prefix(25) {
+        add(trashed.map { note in
             let entry = item(Format.title(note), #selector(restoreTrashed(_:)))
             entry.representedObject = note.id
-            menu.addItem(entry)
-        }
-        if trashed.count > 25 {
-            menu.addItem(info("and \(trashed.count - 25) more"))
-        }
+            return entry
+        }, to: menu)
         menu.addItem(.separator())
         menu.addItem(item("Empty Trash…", #selector(emptyTrash)))
         return menu
@@ -417,6 +427,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func findInNote() {
         controller.show()
         controller.toggleFind()
+    }
+
+    @objc private func showShortcuts() {
+        controller.show()
+        controller.showShortcuts()
     }
 
     @objc private func restoreRevision(_ sender: NSMenuItem) {
@@ -551,6 +566,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if let event = DebugKeys.event(argument, window: controller.panel) {
                 _ = controller.panel.performKeyEquivalent(with: event)
             }
+        case "debug-keydown":
+            // A key without a shortcut, to whatever has the keyboard in the note.
+            if let event = DebugKeys.event(argument, window: controller.panel) { controller.panel.firstResponder?.keyDown(with: event) }
         case "debug-state":
             var state = controller.debugState()
             state["hotKey"] = Prefs.hotKey?.displayString ?? ""
@@ -653,6 +671,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let timer = Timer(timeInterval: 0.4, repeats: false) { _ in menu.cancelTracking() }
             RunLoop.main.add(timer, forMode: .common)
             menu.popUp(positioning: nil, at: .zero, in: controller.panel.contentView)
+        case "debug-choose":
+            // "Trash/Older (5)/Shopping": chooses that item of the menu without opening it.
+            // A path that ends at a submenu writes what is in it to the log.
+            var menu = NSMenu()
+            populate(menu)
+            for title in argument.components(separatedBy: "/") {
+                let index = menu.indexOfItem(withTitle: title)
+                guard index >= 0 else { return NSLog("NoteSticks: debug-choose: there is no \(title)") }
+                guard let submenu = menu.item(at: index)?.submenu else { return menu.performActionForItem(at: index) }
+                menu = submenu
+            }
+            NSLog("NoteSticks: debug-choose: \(menu.items.map(\.title).joined(separator: " | "))")
         case "debug-resize":
             let size = argument.split(separator: " ").compactMap { Double($0) }
             if size.count == 2 { controller.panel.setContentSize(NSSize(width: size[0], height: size[1])) }

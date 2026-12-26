@@ -45,7 +45,7 @@ The first launch opens Settings so you can record the global shortcut. It works 
 | ⌘M | the note's menu: history, trash, audio files, folders |
 | ⌘, | settings: General, Voice Notes and Storage; Esc closes them |
 
-The trash, each note's history and the settings are in the note's `···` menu and behind the menu bar icon.
+The trash, each note's history and the settings are in the note's `···` menu and behind the menu bar icon. "Show Shortcuts" there lists the main ones on the note; Esc, or any of them, puts the list away.
 
 Nothing but moving and resizing the note needs the mouse. ⌘M opens the menu: the arrows or the first letters of an item choose, Return takes it, Esc leaves. In Settings, ⌘1 ⌘2 ⌘3 open the sections, Tab and ⇧Tab go through the controls of one, and Space presses the one with the ring around it.
 
