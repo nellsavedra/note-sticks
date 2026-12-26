@@ -49,9 +49,9 @@ The trash, each note's history and the settings are in the note's `···` menu 
 
 Nothing but moving and resizing the note needs the mouse. ⌘M opens the menu: the arrows or the first letters of an item choose, Return takes it, Esc leaves. In Settings, ⌘1 ⌘2 ⌘3 open the sections, Tab and ⇧Tab go through the controls of one, and Space presses the one with the ring around it.
 
-New notes go at the end, so the last note is the newest. Swiping past it starts a new one. A swipe goes the way your Mac scrolls: without "natural scrolling", fingers to the left bring the note on the left.
+New notes go at the end, so the last note is the newest. ⌘→ or a swipe past it starts a new one. A note left without anything written in it is cleared away. A swipe goes the way your Mac scrolls: without "natural scrolling", fingers to the left bring the note on the left.
 
-The note comes back as you left it. With "Always open on an empty note", in Settings → General, it comes back empty every time it is called up: with the shortcut, from the menu bar icon, by opening the app or with `notesticks show`. ⌘← goes to the notes before it, and an empty note you leave without writing in it is cleared away. While AutoPaste is on, the note it adds to comes back instead.
+The note comes back as you left it. With "Always open on an empty note", in Settings → General, it comes back empty every time it is called up: with the shortcut, from the menu bar icon, by opening the app or with `notesticks show`. ⌘← goes to the notes before it, and ⌘→ past the last one to an empty note again. While AutoPaste is on, the note it adds to comes back instead.
 
 The note stays on top of every app, on every Space and over full-screen apps, until you hide it. A pin on the note shows that it does. ⌘P, a click on the pin or Settings make it hide as soon as it loses focus instead; the pin is then gone, and ⌘P brings both back.
 

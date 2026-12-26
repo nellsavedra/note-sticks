@@ -354,7 +354,10 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate {
     // MARK: - Moving between notes
 
     func goPrevious() { go(to: index - 1) }
-    func goNext() { go(to: index + 1) }
+    /// Past the last note there is a new one.
+    func goNext() {
+        if index < notes.count - 1 { go(to: index + 1) } else { newNote() }
+    }
 
     // MARK: - Swiping
 
@@ -363,17 +366,11 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate {
         return swipe.handle(event)
     }
 
-    /// One note back or forward. Past the last note there is a new one. Where there is nothing further,
-    /// the note gives a little and comes back, so that the swipe is seen to be felt.
+    /// One note back or forward. Where there is nothing further, the note gives
+    /// a little and comes back, so that the swipe is seen to be felt.
     private func swiped(_ step: Int) {
         let shown = notes[safe: index]?.id
-        if step < 0 {
-            goPrevious()
-        } else if index < notes.count - 1 {
-            goNext()
-        } else {
-            newNote()
-        }
+        if step < 0 { goPrevious() } else { goNext() }
         if notes[safe: index]?.id == shown { bump(towards: step) }
     }
 
