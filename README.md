@@ -92,7 +92,7 @@ You can write on that note, go to another or hide it while it records or transcr
 
 When more than one person speaks, the note says who: each turn is a paragraph that starts with `Speaker A:`, `Speaker B:`…
 
-To start one from any app, set a shortcut for it in Settings → General. It shows the note and starts recording; pressed again, it stops. If you hid the note meanwhile, it goes on recording, and the shortcut brings the note back without cutting it; once more stops it.
+To start one from any app, set a shortcut for it in Settings → Voice Notes. It shows the note and starts recording; pressed again, it stops. If you hid the note meanwhile, it goes on recording, and the shortcut brings the note back without cutting it; once more stops it.
 
 It needs an [AssemblyAI](https://www.assemblyai.com) API key, which you paste once in Settings. It is stored in your macOS keychain. Settings is also where you choose the microphone.
 

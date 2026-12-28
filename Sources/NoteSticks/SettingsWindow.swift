@@ -156,13 +156,15 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     /// When the newest local backup was taken.
     var newestBackup: (() -> Date?)?
 
-    /// The button for the shortcut that shows the note, and for the one that records.
+    /// The button for the shortcut that shows the note, in General, and for
+    /// the one that records, in Voice Notes.
     private let recorder = HotKeyRecorder()
     private let voiceRecorder = HotKeyRecorder()
     private var recorders: [(action: HotKeyAction, button: HotKeyRecorder)] {
         [(.toggle, recorder), (.record, voiceRecorder)]
     }
     private let status = NSTextField(wrappingLabelWithString: "")
+    private let voiceStatus = NSTextField(wrappingLabelWithString: "")
     private let login = KeyButton(checkboxWithTitle: "Open NoteSticks at login", target: nil, action: nil)
     private let hideOnBlur = KeyButton(checkboxWithTitle: "Hide the note when it loses focus", target: nil, action: nil)
     private let emptyNote = KeyButton(checkboxWithTitle: "Always open on an empty note", target: nil, action: nil)
@@ -214,28 +216,21 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         for (action, button) in recorders {
             button.combo = Prefs.hotKey(action)
             button.onChange = { [weak self] combo in self?.apply(combo, to: action) }
-            button.onRecordingChange = { [weak self] recording in
-                // One at a time: a key pressed now is for this one.
-                if recording { self?.recorders.filter { $0.action != action }.forEach { $0.button.stopRecording() } }
-                self?.onRecordingChange?(recording)
-            }
+            button.onRecordingChange = { [weak self] recording in self?.onRecordingChange?(recording) }
             button.widthAnchor.constraint(greaterThanOrEqualToConstant: 150).isActive = true
         }
 
-        let shortcutRow = NSGridView(views: [
-            [NSTextField(labelWithString: "Show / hide the note:"), recorder],
-            [NSTextField(labelWithString: "Record a voice note:"), voiceRecorder],
-        ])
-        shortcutRow.rowSpacing = 8
-        shortcutRow.columnSpacing = 10
-        shortcutRow.rowAlignment = .firstBaseline
-
-        let hint = secondary(
-            "Click a button, or press Space on it, and press the combination. Esc cancels; ⌫ removes the shortcut.\n"
-                + "The one to record also shows the note. Pressed again, with the note on screen, it stops and transcribes."
+        let shortcutRow = row("Show / hide the note:", recorder)
+        let voiceShortcutRow = row("Record from any app:", voiceRecorder)
+        let how = "Click the button, or press Space on it, and press the combination. Esc cancels; ⌫ removes the shortcut."
+        let hint = secondary(how)
+        let voiceShortcutHint = secondary(
+            how + "\nIt shows the note and starts recording. Pressed again, with the note on screen, it stops and transcribes."
         )
-        status.font = .systemFont(ofSize: 12)
-        status.isSelectable = false
+        for label in [status, voiceStatus] {
+            label.font = .systemFont(ofSize: 12)
+            label.isSelectable = false
+        }
 
         login.target = self
         login.action = #selector(toggleLogin)
@@ -300,10 +295,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         microphones.target = self
         microphones.action = #selector(chooseMicrophone)
         microphones.setAccessibilityLabel("Microphone")
-        let microphoneRow = NSStackView(views: [NSTextField(labelWithString: "Microphone:"), microphones])
-        microphoneRow.spacing = 10
+        let microphoneRow = row("Microphone:", microphones)
         let voiceHint = secondary(
-            "⌘R on the note, or the shortcut you set in General, starts and stops a recording; its text becomes a new note. "
+            "On the note, ⌘R starts and stops a recording. Its text becomes a new note. "
                 + "The audio stays on this Mac. "
                 + "It is sent to AssemblyAI only to be transcribed, and their copy is deleted once the text arrives."
         )
@@ -314,8 +308,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
                 gaps: [(shortcutRow, 4), (hideOnBlur, 2), (emptyNote, 2), (symbols, 2)]
             ),
             .voice: section(
-                [voiceTitle, keyRow, keyState, separator(), microphoneRow, separator(), voiceHint],
-                gaps: [(voiceTitle, 4), (keyRow, 4)]
+                [
+                    voiceShortcutRow, voiceShortcutHint, voiceStatus, separator(),
+                    voiceTitle, keyRow, keyState, separator(), microphoneRow, separator(), voiceHint,
+                ],
+                gaps: [(voiceShortcutRow, 4), (voiceTitle, 4), (keyRow, 4)]
             ),
             .storage: section(
                 [dataTitle, path, dataHint, reveal, separator(), mirrorTitle, mirrorPath, mirrorState, mirrorHint, mirrorButtons],
@@ -341,6 +338,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         refreshMicrophones()
         refreshStatus()
         fit(animated: false)
+    }
+
+    /// A control with its name in front.
+    private func row(_ name: String, _ control: NSView) -> NSView {
+        let row = NSStackView(views: [NSTextField(labelWithString: name), control])
+        row.spacing = 10
+        return row
     }
 
     /// One section: its rows from top to bottom.
@@ -383,7 +387,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func sectionChanged() {
-        if shown != .general { stopRecordingShortcuts() }
+        stopRecordingShortcuts()  // the button is in the section that was left
         fit(animated: true)
     }
 
@@ -443,6 +447,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func debugRecordShortcut(for action: HotKeyAction) {
+        select(action == .record ? .voice : .general)
         recorders.first { $0.action == action }?.button.startRecording()
     }
 
@@ -490,6 +495,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             "recordingVoiceShortcut": voiceRecorder.isRecording,
             "shortcutButtons": recorders.map(\.button.title),
             "shortcutStatus": status.stringValue,
+            "voiceShortcutStatus": voiceStatus.stringValue,
         ]
     }
 
@@ -500,7 +506,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private func apply(_ combo: HotKeyCombo?, to action: HotKeyAction) {
         var problem: String?
         if let combo, HotKeyAction.allCases.contains(where: { $0 != action && Prefs.hotKey($0) == combo }) {
-            problem = "\(combo.displayString) is already the other shortcut. Try another combination."
+            let taken = action == .record ? "shows and hides the note" : "records a voice note"
+            problem = "\(combo.displayString) already \(taken). Try another combination."
         } else if onHotKeyChange?(action, combo) ?? true {
             Prefs.setHotKey(combo, for: action)
         } else if let combo {
@@ -508,22 +515,27 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         }
         // When it was refused, the one from before is still the one that works.
         for (action, button) in recorders { button.combo = Prefs.hotKey(action) }
-        refreshStatus(problem: problem)
+        refreshStatus()
+        if let problem {
+            let label = action == .record ? voiceStatus : status
+            label.stringValue = problem
+            label.textColor = .systemRed
+            fit(animated: false)
+        }
     }
 
-    private func refreshStatus(problem: String? = nil) {
-        if let problem {
-            status.stringValue = problem
-            status.textColor = .systemRed
-        } else if let combo = recorder.combo {
-            let shows = "\(combo.displayString) shows and hides the note"
-            status.stringValue = voiceRecorder.combo.map { "Ready, from any app: \(shows), \($0.displayString) records." }
-                ?? "Ready: \(shows) from any app."
+    private func refreshStatus() {
+        if let combo = recorder.combo {
+            status.stringValue = "Ready: \(combo.displayString) shows and hides the note from any app."
             status.textColor = .secondaryLabelColor
         } else {
             status.stringValue = "No shortcut to show the note: it opens from the menu bar icon."
             status.textColor = .systemOrange
         }
+        // Not a warning when there is none: recording works without it.
+        voiceStatus.stringValue = voiceRecorder.combo.map { "Ready: \($0.displayString) records from any app." }
+            ?? "No shortcut yet: recordings start from the note or the menu bar icon."
+        voiceStatus.textColor = .secondaryLabelColor
         fit(animated: false)
     }
 
