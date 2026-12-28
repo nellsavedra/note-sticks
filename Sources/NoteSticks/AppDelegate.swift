@@ -63,13 +63,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         installSignalHandlers()
         let workspace = NSWorkspace.shared.notificationCenter
-        for name in [NSWorkspace.willSleepNotification, NSWorkspace.willPowerOffNotification, NSWorkspace.sessionDidResignActiveNotification] {
+        for name in [NSWorkspace.willPowerOffNotification, NSWorkspace.sessionDidResignActiveNotification] {
             workspace.addObserver(self, selector: #selector(flushNow), name: name, object: nil)
         }
+        workspace.addObserver(self, selector: #selector(willSleep), name: NSWorkspace.willSleepNotification, object: nil)
+        workspace.addObserver(self, selector: #selector(didWake), name: NSWorkspace.didWakeNotification, object: nil)
         workspace.addObserver(self, selector: #selector(syncMirror), name: NSWorkspace.didMountNotification, object: nil)
         scheduleBackups()
 
         if let recovery = store.recovery { explain(recovery) }
+        controller.takeUpPendingRecordings()
 
         switch initialCommand {
         case "new":
@@ -131,6 +134,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func flushNow() {
         controller.flush()
     }
+
+    @objc private func willSleep() { controller.finishBeforeSleep() }
+    @objc private func didWake() { controller.wokeUp() }
 
     private func scheduleBackups() {
         let run = { [store, weak self] in
@@ -703,6 +709,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case "debug-pressed":
             // "toggle" or "record": what the system sends when that global shortcut is pressed.
             HotKeyCenter.shared.debugPress(argument == "record" ? .record : .toggle)
+        case "debug-sleep", "debug-wake":
+            // What macOS tells the apps, without putting the Mac to sleep.
+            // Outside this command, which holds up the main queue while it runs.
+            RunLoop.main.perform {
+                NSWorkspace.shared.notificationCenter.post(
+                    name: command == "debug-sleep" ? NSWorkspace.willSleepNotification : NSWorkspace.didWakeNotification, object: nil
+                )
+            }
         case "debug-microphone":
             // From now on the microphone "hears" this audio file.
             controller.debugMicrophone(URL(fileURLWithPath: argument))

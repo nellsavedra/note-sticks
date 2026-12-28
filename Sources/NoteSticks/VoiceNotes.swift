@@ -58,7 +58,15 @@ enum Transcriber {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyyMMdd-HHmmss"
-        return folder.appendingPathComponent("recording-\(formatter.string(from: date)).m4a")
+        let name = "recording-\(formatter.string(from: date))"
+        var file = folder.appendingPathComponent("\(name).m4a")
+        // Two in the same second: neither takes the place of the other.
+        var number = 2
+        while FileManager.default.fileExists(atPath: file.path) {
+            file = folder.appendingPathComponent("\(name)-\(number).m4a")
+            number += 1
+        }
+        return file
     }
 
     /// `ASSEMBLYAI_API_KEY` in the environment wins, for scripts and test runs.
@@ -206,10 +214,13 @@ final class Recorder: NSObject, AVCaptureFileOutputRecordingDelegate {
 
     /// Ends the recording. `onFinish` is called once the file is complete.
     func stop() {
-        if let file = debugFile {
-            debugFile = nil
+        if let file = debugFile, isRecording {
             startedAt = nil
-            DispatchQueue.main.async { self.onFinish?(.success(file), self.began) }
+            // As with a microphone, the file is closed a moment later.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                self.debugFile = nil
+                self.onFinish?(.success(file), self.began)
+            }
             return
         }
         guard let output, isRecording else { return }
@@ -218,7 +229,7 @@ final class Recorder: NSObject, AVCaptureFileOutputRecordingDelegate {
     }
 
     /// Whether a file is still being written (also for a moment after `stop`).
-    var isWriting: Bool { output != nil }
+    var isWriting: Bool { output != nil || debugFile != nil }
 
     /// How loud the microphone is right now, from 0 (silence) to 1. Nil when
     /// nothing is being recorded or macOS does not say.
@@ -245,6 +256,8 @@ final class Recorder: NSObject, AVCaptureFileOutputRecordingDelegate {
 
 /// Voice notes: record, send the audio to AssemblyAI, store the text as a note.
 final class VoiceNotes: @unchecked Sendable {
+    /// The microphone is on: a recording has really begun.
+    var onStart: (() -> Void)?
     /// Something to show changed: recording started or stopped, a transcript is under way.
     var onChange: (() -> Void)?
     /// A transcript was stored as this note.
@@ -270,19 +283,94 @@ final class VoiceNotes: @unchecked Sendable {
         self.store = store
         recorder.onFinish = { [weak self] result, began in
             guard let self else { return }
-            self.onChange?()
-            guard !self.quitting else { return }
+            let name = self.recordingName
+            // Left for later, it stays on the list of recordings to transcribe.
+            let isForLater = self.quitting || self.goingToSleep
+            self.recordingName = nil
+            self.goingToSleep = false
             switch result {
             case .success(let file):
-                // Its length is read from the file: a recording that was cut short is shorter than the clock said.
-                self.transcribe(file: file, recordedAt: began)
+                if !isForLater { self.transcribeRecording(file, recordedAt: began) }
+                self.onChange?()
             case .failure(let error):
+                self.onChange?()
+                // No alert now: it would hold up the quitting or the sleep.
+                guard !isForLater else { return }
+                if let name { self.pending.removeAll { $0 == name } }
                 self.onProblem?("The recording could not be finished", error.localizedDescription)
             }
         }
     }
 
     private var quitting = false
+    /// The recording is being closed because the Mac goes to sleep.
+    private var goingToSleep = false
+    /// Waits for the network after waking up.
+    private var afterWaking: DispatchWorkItem?
+    /// File name of the recording being made.
+    private var recordingName: String?
+    /// Paths of the audio files whose text is on its way.
+    private var underWay: Set<String> = []
+
+    private static func path(_ file: URL) -> String { file.resolvingSymlinksInPath().path }
+
+    /// Between the end of a recording and the start of its transcript: the
+    /// file is being closed, or its length read.
+    var isSettling: Bool { (!isRecording && recorder.isWriting) || underWay.count > transcribing }
+
+    /// File names of the recordings whose text is not in yet. They are written
+    /// down with the notes: what quitting, an update or sleep interrupts is
+    /// taken up again.
+    private var pending: [String] {
+        get { (try? store.meta("pending_recordings"))?.split(separator: "\n").map(String.init) ?? [] }
+        set {
+            do {
+                try store.setMeta("pending_recordings", newValue.joined(separator: "\n"))
+            } catch {
+                NSLog("NoteSticks: could not note down the recordings to transcribe: \(error)")
+            }
+        }
+    }
+
+    /// Transcribes the recordings that something interrupted.
+    func takeUpPending() {
+        guard Self.hasKey else { return }
+        let folder = Transcriber.recordingsFolder(in: store.directory)
+        for name in pending where name != recordingName {
+            let file = folder.appendingPathComponent(name)
+            if underWay.contains(Self.path(file)) { continue }
+            if FileManager.default.fileExists(atPath: file.path) {
+                transcribeRecording(file)
+            } else {
+                pending.removeAll { $0 == name }
+            }
+        }
+    }
+
+    /// Nobody says anything in less than a second: that is the shortcut pressed
+    /// twice by accident. It gets no note and is not sent; its audio stays.
+    private func transcribeRecording(_ file: URL, recordedAt: Date? = nil) {
+        underWay.insert(Self.path(file))
+        Task { [weak self] in
+            // Read from the file: a recording that was cut short is shorter than the clock said.
+            let length = await Transcriber.duration(of: file)
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                if let length, length < 1 {
+                    self.isDone(with: file)
+                    self.onChange?()
+                } else {
+                    self.send(file, recordedAt: recordedAt, duration: length)
+                }
+            }
+        }
+    }
+
+    private func isDone(with file: URL) {
+        underWay.remove(Self.path(file))
+        let folder = Transcriber.recordingsFolder(in: store.directory)
+        pending.removeAll { Self.path(folder.appendingPathComponent($0)) == Self.path(file) }
+    }
     /// Test hook: what is recorded instead of the microphone.
     var debugSound: URL?
 
@@ -291,6 +379,27 @@ final class VoiceNotes: @unchecked Sendable {
     func finishBeforeQuitting() {
         guard recorder.isWriting else { return }
         quitting = true
+        closeRecording()
+    }
+
+    /// The Mac is about to sleep: the recording ends here, and is transcribed
+    /// after waking up, when there is a network again.
+    func finishBeforeSleep() {
+        afterWaking?.cancel()  // asleep again before it got to them
+        guard recorder.isWriting else { return }
+        goingToSleep = true
+        closeRecording()
+    }
+
+    func wokeUp() {
+        afterWaking?.cancel()
+        guard !pending.isEmpty else { return }
+        let work = DispatchWorkItem { [weak self] in self?.takeUpPending() }
+        afterWaking = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: work)
+    }
+
+    private func closeRecording() {
         recorder.stop()
         let limit = Date().addingTimeInterval(3)
         while recorder.isWriting, Date() < limit {
@@ -324,12 +433,7 @@ final class VoiceNotes: @unchecked Sendable {
             return
         }
         if let debugSound {
-            do {
-                try recorder.debugStart(hearing: debugSound, to: Transcriber.newRecordingURL(in: store.directory, at: Date()))
-                onChange?()
-            } catch {
-                onProblem?("Could not start recording", error.localizedDescription)
-            }
+            begin { try recorder.debugStart(hearing: debugSound, to: $0) }
             return
         }
         // macOS only lets an app with a stated reason ask for the microphone,
@@ -354,13 +458,20 @@ final class VoiceNotes: @unchecked Sendable {
                 )
                 return
             }
-            do {
-                let file = try Transcriber.newRecordingURL(in: self.store.directory, at: Date())
-                try self.recorder.start(microphoneID: Prefs.microphoneID, to: file)
-                self.onChange?()
-            } catch {
-                self.onProblem?("Could not start recording", error.localizedDescription)
-            }
+            self.begin { try self.recorder.start(microphoneID: Prefs.microphoneID, to: $0) }
+        }
+    }
+
+    private func begin(_ record: (URL) throws -> Void) {
+        do {
+            let file = try Transcriber.newRecordingURL(in: store.directory, at: Date())
+            try record(file)
+            recordingName = file.lastPathComponent
+            pending.append(file.lastPathComponent)
+            onStart?()
+            onChange?()
+        } catch {
+            onProblem?("Could not start recording", error.localizedDescription)
         }
     }
 
@@ -369,10 +480,18 @@ final class VoiceNotes: @unchecked Sendable {
         onChange?()
     }
 
+    /// Transcribes a file picked by hand, unless that is being done already.
+    func transcribe(file: URL) {
+        guard underWay.insert(Self.path(file)).inserted else { return }
+        send(file)
+    }
+
     /// - Parameters:
-    ///   - recordedAt: nil for a file picked by hand: its own date is used.
-    func transcribe(file: URL, recordedAt: Date? = nil, duration: TimeInterval? = nil) {
+    ///   - recordedAt: nil to use the file's own date.
+    private func send(_ file: URL, recordedAt: Date? = nil, duration: TimeInterval? = nil) {
         guard Self.hasKey else {
+            underWay.remove(Self.path(file))
+            onChange?()
             onMissingKey?()
             return
         }
@@ -400,6 +519,7 @@ final class VoiceNotes: @unchecked Sendable {
             }
             await MainActor.run { [weak self] in
                 guard let self else { return }
+                self.isDone(with: file)
                 self.transcribing -= 1
                 if self.transcribing == 0 { self.stage = nil }
                 self.onChange?()

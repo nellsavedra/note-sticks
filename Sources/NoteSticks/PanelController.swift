@@ -105,7 +105,8 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate {
         // What is copied inside the note itself is not pasted back into it.
         clipboard.shouldRead = { [weak self] in self?.panel.isKeyWindow == false }
         voice.onChange = { [weak self] in self?.refreshRecording() }
-        voice.onNote = { [weak self] note in self?.reload(selecting: note.id) }
+        voice.onStart = { [weak self] in self?.recordingStarted() }
+        voice.onNote = { [weak self] note in self?.voiceNoteArrived(note) }
         voice.onProblem = { [weak self] title, detail in self?.explain(title, detail) }
         voice.onMicrophoneAnswer = { [weak self] in self?.microphoneAnswered() }
         voice.onMissingKey = { [weak self] in
@@ -138,7 +139,7 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate {
             target: self, action: #selector(pinAction)
         )
         recordButton = HoverButton(symbol: "mic", tip: "", target: self, action: #selector(recordAction))
-        recordingBand.onAction = { [weak self] in self?.toggleRecording() }
+        recordingBand.onAction = { [weak self] in self?.recordingBandAction() }
         refreshRecording()
         let searchButton = HoverButton(symbol: "magnifyingglass", tip: "Search notes (⌘F)", target: self, action: #selector(toggleSearchAction))
         previousButton = HoverButton(symbol: "chevron.left", tip: "Previous note (⌘←)", target: self, action: #selector(previousAction))
@@ -343,10 +344,16 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate {
         panel.makeKey()
         closeShortcuts()
         if isSearching { closeSearch() } else { focusEditor() }
+        noteSeen()
     }
 
     func hide() {
         closeShortcuts()
+        // It was said on screen: it is not said again.
+        if saysVoiceNotesReady {
+            unseen.removeAll()
+            refreshRecording()
+        }
         if isSearching { search.isHidden = true }
         flush()
         panel.orderOut(nil)
@@ -509,6 +516,7 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate {
         refreshChrome()
         findBar.noteTextChanged()
         store.setMetaAsync("current_note", note.id)
+        noteSeen()
         animate(slide)
     }
 
@@ -877,16 +885,81 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate {
         voice.toggleRecording()
     }
 
-    /// The global shortcut to record: brings the note up and starts. Again, it
-    /// stops, and leaves the note as it is, on screen or hidden meanwhile.
+    /// The global shortcut to record: starts, and stops. With the note hidden,
+    /// a recording is not seen, so it brings the note back and does not cut it.
     func recordFromAnywhere() {
-        if !isRecording { callUp() }
-        toggleRecording()
+        if isRecording, !panel.isVisible { show() } else { toggleRecording() }
+    }
+
+    /// Recording happens on an empty note, so that it does not look as if it
+    /// were going over what is written on another. The text does not depend on
+    /// that note: it can be written on, left or trashed meanwhile.
+    private func recordingStarted() {
+        findBar.close()
+        newNote()
+        show()
+    }
+
+    /// Voice notes that arrived and have not been on screen yet.
+    private var unseen: [String] = []
+
+    /// The text of a recording is in, as a note of its own. It takes the place
+    /// of an empty note, and never that of something being written or looked
+    /// at: then the band says that it is there.
+    private func voiceNoteArrived(_ note: Note) {
+        let isFree = notes[safe: index]?.isBlank == true && !isRecording && !isAutoPasting
+            && !isSearching && !findBar.isOpen && shortcuts.isHidden
+        unseen.append(note.id)
+        reload(selecting: isFree ? note.id : nil)
+        noteSeen()
+        refreshRecording()
+    }
+
+    /// The note on screen, if it is a voice note that had just arrived, is no longer news.
+    private func noteSeen() {
+        guard panel.isVisible, let id = currentID, unseen.contains(id) else { return }
+        unseen.removeAll { $0 == id }
+        refreshRecording()
+    }
+
+    private var saysVoiceNotesReady: Bool {
+        panel.isVisible && !isRecording && voice.transcribing == 0 && !voice.isSettling && !unseen.isEmpty
+    }
+
+    private func recordingBandAction() {
+        if isRecording {
+            toggleRecording()
+        } else {
+            // One may have been trashed from the command line meanwhile.
+            unseen.removeAll { id in !notes.contains { $0.id == id } }
+            if let id = unseen.first {
+                if isSearching { closeSearch() }
+                closeShortcuts()
+                findBar.close()
+                open(noteID: id)
+                noteSeen()
+            }
+            refreshRecording()
+        }
     }
 
     /// Before quitting: a recording in progress is closed, so its audio is not lost.
     func finishRecording() {
         voice.finishBeforeQuitting()
+    }
+
+    func finishBeforeSleep() {
+        voice.finishBeforeSleep()
+        flush()
+    }
+
+    func wokeUp() {
+        voice.wokeUp()
+    }
+
+    /// Transcribes the recordings that quitting left without their text.
+    func takeUpPendingRecordings() {
+        voice.takeUpPending()
     }
 
     /// Transcribes an audio file that already exists into a new note.
@@ -902,7 +975,13 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate {
             levelMeter.clear()
             recordButton.setSymbol("mic", tip: "Record a voice note (⌘R)")
             recordButton.contentTintColor = Theme.ink(0.62)
-            recordingBand.show(voice.transcribing > 0 ? (voice.stage ?? .uploading).label : nil)
+            if voice.transcribing > 0 {
+                recordingBand.show((voice.stage ?? .uploading).label)
+            } else if !unseen.isEmpty, !voice.isSettling {
+                recordingBand.show(unseen.count == 1 ? "Voice note ready" : "\(unseen.count) voice notes ready", action: "Open")
+            } else {
+                recordingBand.show(nil)
+            }
         }
         onActivityChange?()
     }
@@ -1362,6 +1441,7 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate {
         case "next": goNext()
         case "new": newNote()
         case "meter": debugToggleMeter()
+        case "band": recordingBandAction()
         case "pin": togglePin()
         case "unseen":
             // On screen as far as macOS is concerned, but not seen and without the keyboard.

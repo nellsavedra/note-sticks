@@ -232,7 +232,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
         let hint = secondary(
             "Click a button, or press Space on it, and press the combination. Esc cancels; ⌫ removes the shortcut.\n"
-                + "The one to record also shows the note. Pressed again, it stops and transcribes."
+                + "The one to record also shows the note. Pressed again, with the note on screen, it stops and transcribes."
         )
         status.font = .systemFont(ofSize: 12)
         status.isSelectable = false

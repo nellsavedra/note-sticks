@@ -86,17 +86,21 @@ A band under the top of the note and the menu bar icon show that it is on. It st
 
 ## Voice notes
 
-⌘R, the microphone on the note or the menu starts a recording; the same again stops it. What you said arrives as a new note a little later, in the language you spoke.
+⌘R, the microphone on the note or the menu starts a recording; the same again stops it. It opens an empty note to record on, so nothing you wrote is touched. What you said arrives there a little later, in the language you spoke.
+
+You can write on that note, go to another or hide it while it records or transcribes. The text then arrives as a note of its own, after the others, and does not take the screen from what you are doing: a band says "Voice note ready", with "Open" to go to it.
 
 When more than one person speaks, the note says who: each turn is a paragraph that starts with `Speaker A:`, `Speaker B:`…
 
-To start one from any app, set a shortcut for it in Settings → General. It shows the note and starts recording; pressed again, it stops. You can hide the note meanwhile: it goes on recording, and the shortcut stops it without bringing the note back.
+To start one from any app, set a shortcut for it in Settings → General. It shows the note and starts recording; pressed again, it stops. If you hid the note meanwhile, it goes on recording, and the shortcut brings the note back without cutting it; once more stops it.
 
 It needs an [AssemblyAI](https://www.assemblyai.com) API key, which you paste once in Settings. It is stored in your macOS keychain. Settings is also where you choose the microphone.
 
 - The audio is saved on this Mac only, in `Recordings/` next to the notes, as `.m4a` (about 0.5 MB per minute). It is not in the database, so it is in none of the backups, and nothing deletes it for you.
 - To be transcribed, the audio is uploaded to AssemblyAI, which uses its model AssemblyAI-STT-3.7. As soon as the text is back, NoteSticks deletes the transcript and the uploaded file from AssemblyAI.
 - If the transcription fails, the recording is still in `Recordings/`: "Transcribe Audio File…" in the menu tries again, and works with any audio file.
+- A recording of less than a second is taken for a slip: it is not sent and makes no note.
+- Quitting or updating the app ends the recording, and so does putting the Mac to sleep. It is transcribed when the app opens again or the Mac wakes up.
 - A band on the note and a red menu bar icon show that it is recording, also while the note is hidden. The band draws the sound as it comes in: bars while it hears you, a row of dots in silence.
 
 ## Where the notes are
