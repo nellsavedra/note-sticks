@@ -15,13 +15,14 @@ final class ShortcutsOverlay: NSView {
     private static func sections() -> [(title: String, rows: [(what: String, keys: String)])] {
         [
             ("Notes", [
-                ("Show or hide the note", Prefs.hotKey?.displayString ?? "set it in Settings"),
+                ("Show or hide the note", Prefs.hotKey(.toggle)?.displayString ?? "set it in Settings"),
                 ("Hide", "Esc  ⌘W"),
                 ("New note", "⌘N"),
                 ("Previous, next note", "⌘←  ⌘→"),
                 ("Search notes", "⌘F"),
                 ("Move to trash", "⌘D"),
                 ("Record a voice note, stop", "⌘R"),
+                ("The same, from any app", Prefs.hotKey(.record)?.displayString ?? "set it in Settings"),
             ]),
             ("In the note", [
                 ("Find and replace", "⇧⌘F"),
@@ -108,7 +109,7 @@ final class ShortcutsOverlay: NSView {
         ])
     }
 
-    /// Shows the list from its top, with the global shortcut that is set now.
+    /// Shows the list from its top, with the global shortcuts that are set now.
     func present() {
         list.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for section in Self.sections() {

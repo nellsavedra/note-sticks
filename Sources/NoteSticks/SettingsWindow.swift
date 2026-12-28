@@ -35,7 +35,6 @@ final class HotKeyRecorder: KeyButton {
         bezelStyle = .rounded
         target = self
         action = #selector(clicked)
-        setAccessibilityLabel("Global shortcut")
         refreshTitle()
     }
 
@@ -149,7 +148,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     }
 
     /// Applies a new shortcut. Returns false when the system refused it.
-    var onHotKeyChange: ((HotKeyCombo?) -> Bool)?
+    var onHotKeyChange: ((HotKeyAction, HotKeyCombo?) -> Bool)?
     var onRecordingChange: ((Bool) -> Void)?
     var onRevealData: (() -> Void)?
     /// The second backup folder was chosen or removed.
@@ -157,7 +156,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     /// When the newest local backup was taken.
     var newestBackup: (() -> Date?)?
 
+    /// The button for the shortcut that shows the note, and for the one that records.
     private let recorder = HotKeyRecorder()
+    private let voiceRecorder = HotKeyRecorder()
+    private var recorders: [(action: HotKeyAction, button: HotKeyRecorder)] {
+        [(.toggle, recorder), (.record, voiceRecorder)]
+    }
     private let status = NSTextField(wrappingLabelWithString: "")
     private let login = KeyButton(checkboxWithTitle: "Open NoteSticks at login", target: nil, action: nil)
     private let hideOnBlur = KeyButton(checkboxWithTitle: "Hide the note when it loses focus", target: nil, action: nil)
@@ -205,16 +209,31 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func build(dataDirectory: URL) {
-        recorder.combo = Prefs.hotKey
-        recorder.onChange = { [weak self] combo in self?.apply(combo) }
-        recorder.onRecordingChange = { [weak self] recording in self?.onRecordingChange?(recording) }
-        recorder.widthAnchor.constraint(greaterThanOrEqualToConstant: 150).isActive = true
+        recorder.setAccessibilityLabel("Shortcut to show or hide the note")
+        voiceRecorder.setAccessibilityLabel("Shortcut to record a voice note")
+        for (action, button) in recorders {
+            button.combo = Prefs.hotKey(action)
+            button.onChange = { [weak self] combo in self?.apply(combo, to: action) }
+            button.onRecordingChange = { [weak self] recording in
+                // One at a time: a key pressed now is for this one.
+                if recording { self?.recorders.filter { $0.action != action }.forEach { $0.button.stopRecording() } }
+                self?.onRecordingChange?(recording)
+            }
+            button.widthAnchor.constraint(greaterThanOrEqualToConstant: 150).isActive = true
+        }
 
-        let shortcutLabel = NSTextField(labelWithString: "Show / hide the note:")
-        let shortcutRow = NSStackView(views: [shortcutLabel, recorder])
-        shortcutRow.spacing = 10
+        let shortcutRow = NSGridView(views: [
+            [NSTextField(labelWithString: "Show / hide the note:"), recorder],
+            [NSTextField(labelWithString: "Record a voice note:"), voiceRecorder],
+        ])
+        shortcutRow.rowSpacing = 8
+        shortcutRow.columnSpacing = 10
+        shortcutRow.rowAlignment = .firstBaseline
 
-        let hint = secondary("Click the button, or press Space on it, and press the combination. Esc cancels; ⌫ removes the shortcut.")
+        let hint = secondary(
+            "Click a button, or press Space on it, and press the combination. Esc cancels; ⌫ removes the shortcut.\n"
+                + "The one to record also shows the note. Pressed again, it stops and transcribes."
+        )
         status.font = .systemFont(ofSize: 12)
         status.isSelectable = false
 
@@ -284,7 +303,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         let microphoneRow = NSStackView(views: [NSTextField(labelWithString: "Microphone:"), microphones])
         microphoneRow.spacing = 10
         let voiceHint = secondary(
-            "⌘R on the note starts and stops a recording; its text becomes a new note. The audio stays on this Mac. "
+            "⌘R on the note, or the shortcut you set in General, starts and stops a recording; its text becomes a new note. "
+                + "The audio stays on this Mac. "
                 + "It is sent to AssemblyAI only to be transcribed, and their copy is deleted once the text arrives."
         )
 
@@ -319,7 +339,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         refreshMirror()
         refreshKey()
         refreshMicrophones()
-        refreshStatus(registered: true)
+        refreshStatus()
         fit(animated: false)
     }
 
@@ -363,7 +383,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func sectionChanged() {
-        if shown != .general { recorder.stopRecording() }
+        if shown != .general { stopRecordingShortcuts() }
         fit(animated: true)
     }
 
@@ -422,8 +442,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         window?.orderFrontRegardless()
     }
 
-    func debugRecordShortcut() {
-        recorder.startRecording()
+    func debugRecordShortcut(for action: HotKeyAction) {
+        recorders.first { $0.action == action }?.button.startRecording()
     }
 
     /// Esc the way the keyboard sends it ("app": through the application,
@@ -436,7 +456,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     /// A key press, straight to the window: "tab", "shift+tab", "space", "cmd+2"…
     func debugKey(_ spec: String) {
         guard let window, let event = DebugKeys.event(spec, window: window) else { return }
-        window.sendEvent(event)
+        // A shortcut being recorded takes its keys from the application, before the window.
+        if recorders.contains(where: \.button.isRecording) { NSApp.sendEvent(event) } else { window.sendEvent(event) }
     }
 
     /// What has the keyboard in Settings, by the name on it.
@@ -466,26 +487,41 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             "contentHeight": window?.contentLayoutRect.height ?? 0,
             "sectionHeight": sections.tabView.selectedTabViewItem?.view?.fittingSize.height ?? 0,
             "recordingShortcut": recorder.isRecording,
+            "recordingVoiceShortcut": voiceRecorder.isRecording,
+            "shortcutButtons": recorders.map(\.button.title),
+            "shortcutStatus": status.stringValue,
         ]
     }
 
-    private func apply(_ combo: HotKeyCombo?) {
-        let registered = onHotKeyChange?(combo) ?? true
-        if registered { Prefs.hotKey = combo }
-        refreshStatus(registered: registered)
+    private func stopRecordingShortcuts() {
+        for (_, button) in recorders { button.stopRecording() }
     }
 
-    private func refreshStatus(registered: Bool) {
-        if let combo = recorder.combo {
-            if registered {
-                status.stringValue = "Ready: \(combo.displayString) shows and hides the note from any app."
-                status.textColor = .secondaryLabelColor
-            } else {
-                status.stringValue = "macOS did not accept \(combo.displayString). Try another combination."
-                status.textColor = .systemRed
-            }
+    private func apply(_ combo: HotKeyCombo?, to action: HotKeyAction) {
+        var problem: String?
+        if let combo, HotKeyAction.allCases.contains(where: { $0 != action && Prefs.hotKey($0) == combo }) {
+            problem = "\(combo.displayString) is already the other shortcut. Try another combination."
+        } else if onHotKeyChange?(action, combo) ?? true {
+            Prefs.setHotKey(combo, for: action)
+        } else if let combo {
+            problem = "macOS did not accept \(combo.displayString). Try another combination."
+        }
+        // When it was refused, the one from before is still the one that works.
+        for (action, button) in recorders { button.combo = Prefs.hotKey(action) }
+        refreshStatus(problem: problem)
+    }
+
+    private func refreshStatus(problem: String? = nil) {
+        if let problem {
+            status.stringValue = problem
+            status.textColor = .systemRed
+        } else if let combo = recorder.combo {
+            let shows = "\(combo.displayString) shows and hides the note"
+            status.stringValue = voiceRecorder.combo.map { "Ready, from any app: \(shows), \($0.displayString) records." }
+                ?? "Ready: \(shows) from any app."
+            status.textColor = .secondaryLabelColor
         } else {
-            status.stringValue = "No shortcut: the note only opens from the menu bar icon."
+            status.stringValue = "No shortcut to show the note: it opens from the menu bar icon."
             status.textColor = .systemOrange
         }
         fit(animated: false)
@@ -664,10 +700,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func windowDidResignKey(_ notification: Notification) {
-        recorder.stopRecording()
+        stopRecordingShortcuts()
     }
 
     func windowWillClose(_ notification: Notification) {
-        recorder.stopRecording()
+        stopRecordingShortcuts()
     }
 }

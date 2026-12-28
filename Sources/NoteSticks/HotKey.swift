@@ -90,26 +90,42 @@ struct HotKeyCombo: Equatable {
     }
 }
 
+/// What a global shortcut does. The number is its name for the system.
+enum HotKeyAction: UInt32, CaseIterable {
+    /// Shows or hides the note.
+    case toggle = 1
+    /// Shows the note and starts recording; again, stops and transcribes.
+    case record = 2
+}
+
 enum Prefs {
     private static let defaults = UserDefaults.standard
 
-    /// `nil` until the user records one in Settings.
-    static var hotKey: HotKeyCombo? {
-        get {
-            guard defaults.object(forKey: "hotKeyCode") != nil else { return nil }
-            return HotKeyCombo(
-                keyCode: UInt32(defaults.integer(forKey: "hotKeyCode")),
-                modifiers: NSEvent.ModifierFlags(rawValue: UInt(defaults.integer(forKey: "hotKeyModifiers")))
-            )
+    private static func hotKeyNames(_ action: HotKeyAction) -> (code: String, modifiers: String) {
+        switch action {
+        case .toggle: return ("hotKeyCode", "hotKeyModifiers")
+        case .record: return ("recordHotKeyCode", "recordHotKeyModifiers")
         }
-        set {
-            if let newValue {
-                defaults.set(Int(newValue.keyCode), forKey: "hotKeyCode")
-                defaults.set(Int(newValue.modifiers.rawValue), forKey: "hotKeyModifiers")
-            } else {
-                defaults.removeObject(forKey: "hotKeyCode")
-                defaults.removeObject(forKey: "hotKeyModifiers")
-            }
+    }
+
+    /// `nil` until the user records one in Settings.
+    static func hotKey(_ action: HotKeyAction) -> HotKeyCombo? {
+        let names = hotKeyNames(action)
+        guard defaults.object(forKey: names.code) != nil else { return nil }
+        return HotKeyCombo(
+            keyCode: UInt32(defaults.integer(forKey: names.code)),
+            modifiers: NSEvent.ModifierFlags(rawValue: UInt(defaults.integer(forKey: names.modifiers)))
+        )
+    }
+
+    static func setHotKey(_ combo: HotKeyCombo?, for action: HotKeyAction) {
+        let names = hotKeyNames(action)
+        if let combo {
+            defaults.set(Int(combo.keyCode), forKey: names.code)
+            defaults.set(Int(combo.modifiers.rawValue), forKey: names.modifiers)
+        } else {
+            defaults.removeObject(forKey: names.code)
+            defaults.removeObject(forKey: names.modifiers)
         }
     }
 }
@@ -207,44 +223,74 @@ extension Notification.Name {
     static let focusOptionChanged = Notification.Name("NoteSticks.focusOptionChanged")
 }
 
-/// Registers the global shortcut with the system. Uses Carbon hot keys, the
+/// Registers the global shortcuts with the system. Uses Carbon hot keys, the
 /// one API for this that needs no Accessibility or Input Monitoring permission.
 final class HotKeyCenter {
     static let shared = HotKeyCenter()
 
-    var onPress: (() -> Void)?
-    private var reference: EventHotKeyRef?
+    var onPress: ((HotKeyAction) -> Void)?
+    private var references: [HotKeyAction: EventHotKeyRef] = [:]
     private var handlerInstalled = false
+    private static let signature = OSType(0x4E53_544B)  // 'NSTK'
+
+    /// Registers the shortcuts that are saved.
+    func registerSaved() {
+        for action in HotKeyAction.allCases { register(Prefs.hotKey(action), for: action) }
+    }
 
     /// - Returns: false when the system refused the combination.
     @discardableResult
-    func register(_ combo: HotKeyCombo?) -> Bool {
-        unregister()
+    func register(_ combo: HotKeyCombo?, for action: HotKeyAction) -> Bool {
+        unregister(action)
         guard let combo else { return true }
         installHandler()
-        let identifier = EventHotKeyID(signature: OSType(0x4E53_544B), id: 1)  // 'NSTK'
+        let identifier = EventHotKeyID(signature: Self.signature, id: action.rawValue)
         var registered: EventHotKeyRef?
         let status = RegisterEventHotKey(
             combo.keyCode, combo.carbonModifiers, identifier, GetApplicationEventTarget(), 0, &registered
         )
         guard status == noErr, let registered else { return false }
-        reference = registered
+        references[action] = registered
         return true
     }
 
-    func unregister() {
-        guard let reference else { return }
+    func unregisterAll() {
+        HotKeyAction.allCases.forEach(unregister)
+    }
+
+    private func unregister(_ action: HotKeyAction) {
+        guard let reference = references.removeValue(forKey: action) else { return }
         UnregisterEventHotKey(reference)
-        self.reference = nil
     }
 
     private func installHandler() {
         guard !handlerInstalled else { return }
         handlerInstalled = true
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-        InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
-            DispatchQueue.main.async { HotKeyCenter.shared.onPress?() }
+        InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
+            var pressed = EventHotKeyID()
+            let status = GetEventParameter(
+                event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil,
+                MemoryLayout<EventHotKeyID>.size, nil, &pressed
+            )
+            guard status == noErr, let action = HotKeyAction(rawValue: pressed.id) else { return OSStatus(eventNotHandledErr) }
+            DispatchQueue.main.async { HotKeyCenter.shared.onPress?(action) }
             return noErr
         }, 1, &spec, nil, nil)
+    }
+
+    /// Test hook: the event the system sends when a shortcut is pressed.
+    func debugPress(_ action: HotKeyAction) {
+        installHandler()
+        var event: EventRef?
+        CreateEvent(nil, OSType(kEventClassKeyboard), UInt32(kEventHotKeyPressed), 0, 0, &event)
+        guard let event else { return }
+        var pressed = EventHotKeyID(signature: Self.signature, id: action.rawValue)
+        SetEventParameter(
+            event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+            MemoryLayout<EventHotKeyID>.size, &pressed
+        )
+        SendEventToEventTarget(event, GetApplicationEventTarget())
+        ReleaseEvent(event)
     }
 }

@@ -194,8 +194,24 @@ final class Recorder: NSObject, AVCaptureFileOutputRecordingDelegate {
         startedAt = began
     }
 
+    /// Test hook: a recording without a microphone, made from an audio file.
+    func debugStart(hearing sound: URL, to file: URL) throws {
+        try FileManager.default.copyItem(at: sound, to: file)
+        debugFile = file
+        began = Date()
+        startedAt = began
+    }
+
+    private var debugFile: URL?
+
     /// Ends the recording. `onFinish` is called once the file is complete.
     func stop() {
+        if let file = debugFile {
+            debugFile = nil
+            startedAt = nil
+            DispatchQueue.main.async { self.onFinish?(.success(file), self.began) }
+            return
+        }
         guard let output, isRecording else { return }
         startedAt = nil
         output.stopRecording()
@@ -267,6 +283,8 @@ final class VoiceNotes: @unchecked Sendable {
     }
 
     private var quitting = false
+    /// Test hook: what is recorded instead of the microphone.
+    var debugSound: URL?
 
     /// The app is about to quit: close the audio file, so that it can be
     /// played and transcribed later. Waits for it, but not for long.
@@ -303,6 +321,15 @@ final class VoiceNotes: @unchecked Sendable {
         guard !starting, !recorder.isWriting else { return }
         guard Self.hasKey else {
             onMissingKey?()
+            return
+        }
+        if let debugSound {
+            do {
+                try recorder.debugStart(hearing: debugSound, to: Transcriber.newRecordingURL(in: store.directory, at: Date()))
+                onChange?()
+            } catch {
+                onProblem?("Could not start recording", error.localizedDescription)
+            }
             return
         }
         // macOS only lets an app with a stated reason ask for the microphone,

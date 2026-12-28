@@ -25,13 +25,14 @@ That builds the app, copies `NoteSticks.app` to `/Applications` and opens it. Th
 
 Either way the notes are not inside the app, so updating or removing it does not touch them. The app is not signed with an Apple developer certificate: after an update macOS asks for the microphone again.
 
-The first launch opens Settings so you can record the global shortcut. It works with a Hyper key (Caps Lock remapped to ⌃⌥⇧⌘).
+The first launch opens Settings so you can record the global shortcut. There is a second one there, to record a voice note from any app; it is optional. Both work with a Hyper key (Caps Lock remapped to ⌃⌥⇧⌘).
 
 ## Shortcuts
 
 | | |
 |---|---|
 | The shortcut you record | show / hide the note |
+| A second one, if you want it | show the note and record / stop and transcribe |
 | ⌘N | new note |
 | ⌘← · ⌘→ | previous / next note (also a two-finger swipe, and ⌃⇧⇥ · ⌃⇥) |
 | ⌘F | search all notes |
@@ -87,10 +88,14 @@ A band under the top of the note and the menu bar icon show that it is on. It st
 
 ⌘R, the microphone on the note or the menu starts a recording; the same again stops it. What you said arrives as a new note a little later, in the language you spoke.
 
+When more than one person speaks, the note says who: each turn is a paragraph that starts with `Speaker A:`, `Speaker B:`…
+
+To start one from any app, set a shortcut for it in Settings → General. It shows the note and starts recording; pressed again, it stops. You can hide the note meanwhile: it goes on recording, and the shortcut stops it without bringing the note back.
+
 It needs an [AssemblyAI](https://www.assemblyai.com) API key, which you paste once in Settings. It is stored in your macOS keychain. Settings is also where you choose the microphone.
 
 - The audio is saved on this Mac only, in `Recordings/` next to the notes, as `.m4a` (about 0.5 MB per minute). It is not in the database, so it is in none of the backups, and nothing deletes it for you.
-- To be transcribed, the audio is uploaded to AssemblyAI. As soon as the text is back, NoteSticks deletes the transcript and the uploaded file from AssemblyAI.
+- To be transcribed, the audio is uploaded to AssemblyAI, which uses its model AssemblyAI-STT-3.7. As soon as the text is back, NoteSticks deletes the transcript and the uploaded file from AssemblyAI.
 - If the transcription fails, the recording is still in `Recordings/`: "Transcribe Audio File…" in the menu tries again, and works with any audio file.
 - A band on the note and a red menu bar icon show that it is recording, also while the note is hidden. The band draws the sound as it comes in: bars while it hears you, a row of dots in silence.
 

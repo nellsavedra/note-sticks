@@ -50,8 +50,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.delegate = self
         statusItem.menu = menu
 
-        HotKeyCenter.shared.onPress = { [weak self] in self?.controller.toggle() }
-        HotKeyCenter.shared.register(Prefs.hotKey)
+        HotKeyCenter.shared.onPress = { [weak self] action in
+            switch action {
+            case .toggle: self?.controller.toggle()
+            case .record: self?.controller.recordFromAnywhere()
+            }
+        }
+        HotKeyCenter.shared.registerSaved()
 
         IPC.observe(directory: store.directory) { [weak self] command, argument in
             self?.handle(command, argument)
@@ -77,7 +82,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if !(debugging && ProcessInfo.processInfo.environment["NOTESTICKS_DEBUG_QUIET"] == "1") { controller.callUp() }
         }
         // No shortcut yet: the app is not usable the way it is meant to be until one is set.
-        if Prefs.hotKey == nil && !launchedAtLogin && !debugging { openSettings() }
+        if Prefs.hotKey(.toggle) == nil && !launchedAtLogin && !debugging { openSettings() }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -274,7 +279,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// The menu behind the menu bar icon and behind the ··· button of the note.
     private func populate(_ menu: NSMenu) {
         let toggle = item("Show / Hide Note", #selector(togglePanel))
-        if let combo = Prefs.hotKey, let key = combo.menuKeyEquivalent {
+        if let combo = Prefs.hotKey(.toggle), let key = combo.menuKeyEquivalent {
             toggle.keyEquivalent = key
             toggle.keyEquivalentModifierMask = combo.modifiers
         }
@@ -483,16 +488,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func makeSettings() {
         if settings == nil {
             let window = SettingsWindowController(dataDirectory: store.directory)
-            window.onHotKeyChange = { combo in
-                if HotKeyCenter.shared.register(combo) { return true }
-                HotKeyCenter.shared.register(Prefs.hotKey)  // keep the previous one working
+            window.onHotKeyChange = { action, combo in
+                if HotKeyCenter.shared.register(combo, for: action) { return true }
+                HotKeyCenter.shared.register(Prefs.hotKey(action), for: action)  // keep the previous one working
                 return false
             }
             window.onRecordingChange = { recording in
                 if recording {
-                    HotKeyCenter.shared.unregister()
+                    HotKeyCenter.shared.unregisterAll()
                 } else {
-                    HotKeyCenter.shared.register(Prefs.hotKey)
+                    HotKeyCenter.shared.registerSaved()
                 }
             }
             window.onRevealData = { [weak self] in self?.revealData() }
@@ -571,7 +576,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if let event = DebugKeys.event(argument, window: controller.panel) { controller.panel.firstResponder?.keyDown(with: event) }
         case "debug-state":
             var state = controller.debugState()
-            state["hotKey"] = Prefs.hotKey?.displayString ?? ""
+            state["hotKey"] = Prefs.hotKey(.toggle)?.displayString ?? ""
+            state["recordHotKey"] = Prefs.hotKey(.record)?.displayString ?? ""
             state["settings"] = settings?.debugState() ?? [:]
             state["editTargets"] = ["cut:", "copy:", "paste:", "selectAll:", "undo:"]
                 .filter { NSApp.target(forAction: Selector($0)) != nil }
@@ -595,7 +601,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case "debug-settingsesc":
             settings?.debugEscape(through: argument)
         case "debug-recordshortcut":
-            settings?.debugRecordShortcut()
+            // "record" for the one that records; otherwise the one that shows the note.
+            settings?.debugRecordShortcut(for: argument == "record" ? .record : .toggle)
         case "debug-settingskey":
             settings?.debugKey(argument)
         case "debug-swipe":
@@ -687,12 +694,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let size = argument.split(separator: " ").compactMap { Double($0) }
             if size.count == 2 { controller.panel.setContentSize(NSSize(width: size[0], height: size[1])) }
         case "debug-hotkey":
-            // "<keyCode> <modifier raw value>": registers it for real, without saving it.
+            // "<keyCode> <modifier raw value>": registers it for real, without saving it, to show the note.
             let parts = argument.split(separator: " ").compactMap { UInt($0) }
             if parts.count == 2 {
                 let combo = HotKeyCombo(keyCode: UInt32(parts[0]), modifiers: NSEvent.ModifierFlags(rawValue: parts[1]))
-                NSLog("NoteSticks: debug hot key \(combo.displayString) registered=\(HotKeyCenter.shared.register(combo))")
+                NSLog("NoteSticks: debug hot key \(combo.displayString) registered=\(HotKeyCenter.shared.register(combo, for: .toggle))")
             }
+        case "debug-pressed":
+            // "toggle" or "record": what the system sends when that global shortcut is pressed.
+            HotKeyCenter.shared.debugPress(argument == "record" ? .record : .toggle)
+        case "debug-microphone":
+            // From now on the microphone "hears" this audio file.
+            controller.debugMicrophone(URL(fileURLWithPath: argument))
         default:
             break
         }

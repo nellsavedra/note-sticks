@@ -877,6 +877,13 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate {
         voice.toggleRecording()
     }
 
+    /// The global shortcut to record: brings the note up and starts. Again, it
+    /// stops, and leaves the note as it is, on screen or hidden meanwhile.
+    func recordFromAnywhere() {
+        if !isRecording { callUp() }
+        toggleRecording()
+    }
+
     /// Before quitting: a recording in progress is closed, so its audio is not lost.
     func finishRecording() {
         voice.finishBeforeQuitting()
@@ -1403,6 +1410,10 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate {
         return textView.convert(NSPoint(x: rect.midX + origin.x, y: rect.midY + origin.y - lift * rect.height), to: nil)
     }
 
+    func debugMicrophone(_ sound: URL) {
+        voice.debugSound = sound
+    }
+
     func debugToggleFindCase() {
         findBar.debugToggleCase()
     }
@@ -1440,6 +1451,7 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate {
             "layout": layout == nil ? "usual" : "note",
             "opened": debugOpened,
             "autoPaste": isAutoPasting,
+            "recording": isRecording,
             "recordingBand": recordingBand.debugText,
             "meterBars": levelMeter.debugBars,
             "problems": debugProblems,

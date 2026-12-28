@@ -49,6 +49,9 @@ public struct AssemblyAI {
     /// Longest wait for one transcript.
     public var patience: TimeInterval
 
+    /// Asked for by name: what AssemblyAI uses otherwise depends on how old the account is.
+    static let model = "assemblyai-stt-3-7"
+
     public static let defaultBaseURL = URL(string: "https://api.assemblyai.com")!
 
     public init(
@@ -86,7 +89,9 @@ public struct AssemblyAI {
         var submit = request(baseURL.appendingPathComponent("v2/transcript"), method: "POST")
         submit.setValue("application/json", forHTTPHeaderField: "content-type")
         // The language is detected, so a note can be dictated in Spanish or in English.
-        submit.httpBody = try JSONSerialization.data(withJSONObject: ["audio_url": audioURL, "language_detection": true])
+        submit.httpBody = try JSONSerialization.data(withJSONObject: [
+            "audio_url": audioURL, "speech_models": [Self.model], "language_detection": true, "speaker_labels": true,
+        ] as [String: Any])
         guard let id = try await send(submit)["id"] as? String, !id.isEmpty else { throw Failure.unexpectedAnswer }
 
         do {
@@ -120,6 +125,7 @@ public struct AssemblyAI {
             }
             switch answer["status"] as? String {
             case "completed":
+                if let conversation = Self.conversation(answer["utterances"]) { return conversation }
                 return await paragraphs(id: id) ?? (answer["text"] as? String ?? "")
             case "error":
                 throw Failure.transcription(answer["error"] as? String ?? "no reason given")
@@ -130,6 +136,21 @@ public struct AssemblyAI {
                 throw Failure.unexpectedAnswer
             }
         }
+    }
+
+    /// Who said what, one paragraph for each turn. Nil when only one person
+    /// speaks: that reads as plain text.
+    private static func conversation(_ utterances: Any?) -> String? {
+        var turns: [(speaker: String, text: String)] = []
+        for utterance in utterances as? [[String: Any]] ?? [] {
+            guard let speaker = utterance["speaker"] as? String,
+                  let text = (utterance["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty
+            else { continue }
+            // The same person going on after a pause is still one turn.
+            if turns.last?.speaker == speaker { turns[turns.count - 1].text += " " + text } else { turns.append((speaker, text)) }
+        }
+        guard turns.count > 1 else { return nil }
+        return turns.map { "Speaker \($0.speaker): \($0.text)" }.joined(separator: "\n\n")
     }
 
     /// The transcript split into paragraphs, which reads better than one block. Nil: use the plain text.

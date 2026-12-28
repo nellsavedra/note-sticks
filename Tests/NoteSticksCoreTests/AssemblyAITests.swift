@@ -75,7 +75,7 @@ func audioFile() -> URL {
         case ("POST", "/v2/transcript"): return (200, #"{"id":"t1","status":"queued"}"#)
         case ("GET", "/v2/transcript/t1"):
             let status = count == 1 ? "queued" : count == 2 ? "processing" : "completed"
-            return (200, #"{"id":"t1","status":"\#(status)","text":"hola mundo. second part."}"#)
+            return (200, #"{"id":"t1","status":"\#(status)","text":"hola mundo. second part.","utterances":[{"speaker":"A","text":"hola mundo."},{"speaker":"A","text":"second part."}]}"#)
         case ("GET", "/v2/transcript/t1/paragraphs"):
             return (200, #"{"id":"t1","paragraphs":[{"text":"Hola mundo."},{"text":" Second part. "}]}"#)
         case ("DELETE", "/v2/transcript/t1"): return (200, #"{"id":"t1","status":"completed","is_deleted":true}"#)
@@ -101,6 +101,29 @@ func audioFile() -> URL {
     let submitted = try JSONSerialization.jsonObject(with: requests[1].body) as? [String: Any]
     #expect(submitted?["audio_url"] as? String == "https://cdn.example/upload/1")
     #expect(submitted?["language_detection"] as? Bool == true)
+    #expect(submitted?["speech_models"] as? [String] == ["assemblyai-stt-3-7"])
+    #expect(submitted?["speaker_labels"] as? Bool == true)
+    #expect(submitted?.count == 4)
+}
+
+@Test func aConversationSaysWhoSpeaks() async throws {
+    let server = FakeServer.start { request, _ in
+        switch (request.method, request.path) {
+        case ("POST", "/v2/upload"): return (200, #"{"upload_url":"u"}"#)
+        case ("POST", "/v2/transcript"): return (200, #"{"id":"t4","status":"queued"}"#)
+        case ("GET", "/v2/transcript/t4"):
+            return (200, #"""
+            {"id":"t4","status":"completed","text":"all of it","utterances":[
+              {"speaker":"A","text":"¿Vienes mañana?"},{"speaker":"B","text":" Sí. "},{"speaker":"B","text":"A las diez."},
+              {"speaker":"A","text":" "},{"speaker":"A","text":"Perfecto."}]}
+            """#)
+        default: return (200, "{}")
+        }
+    }
+    let client = AssemblyAI(apiKey: "k", baseURL: server.url, session: server.session, pollInterval: 0.01)
+    let transcript = try await client.transcribe(file: audioFile())
+    #expect(transcript.text == "Speaker A: ¿Vienes mañana?\n\nSpeaker B: Sí. A las diez.\n\nSpeaker A: Perfecto.")
+    #expect(transcript.deletedFromServer)
 }
 
 @Test func aFailedTranscriptIsReportedAndStillDeleted() async throws {
